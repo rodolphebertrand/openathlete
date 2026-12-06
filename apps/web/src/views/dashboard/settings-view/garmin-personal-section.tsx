@@ -53,6 +53,7 @@ function PersonalConnection({ userId }: { userId: number }) {
   const key = garminPersonalKeys.status(userId);
   const [apiKey, setApiKey] = useState('');
   const [activities, setActivities] = useState(false);
+  const [health, setHealth] = useState(false);
   const [automatic, setAutomatic] = useState(false);
   const [startDate, setStartDate] = useState(() =>
     new Date(Date.now() - 27 * 86400000).toISOString().slice(0, 10),
@@ -118,14 +119,15 @@ function PersonalConnection({ userId }: { userId: number }) {
   const running = value?.status === 'queued' || value?.status === 'running';
   const selected = value?.connected
     ? value.preferences
-    : { activities, automatic };
+    : { activities, health, automatic };
   const setPreference = (
-    name: 'activities' | 'automatic',
+    name: 'activities' | 'health' | 'automatic',
     checked: boolean,
   ) => {
     if (value?.connected)
       preferences.mutate({ ...value.preferences, [name]: checked });
     else if (name === 'activities') setActivities(checked);
+    else if (name === 'health') setHealth(checked);
     else setAutomatic(checked);
   };
   const pull = () => {
@@ -169,6 +171,17 @@ function PersonalConnection({ userId }: { userId: number }) {
               />
               <Label htmlFor="garmin-personal-activities">
                 {m.garmin_personal_consent()}
+              </Label>
+            </div>
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="garmin-personal-health"
+                disabled={busy || running}
+                checked={selected.health ?? false}
+                onCheckedChange={(v) => setPreference('health', v === true)}
+              />
+              <Label htmlFor="garmin-personal-health">
+                {m.garmin_personal_health_consent()}
               </Label>
             </div>
             <div className="flex items-center gap-2">
@@ -242,7 +255,11 @@ function PersonalConnection({ userId }: { userId: number }) {
                 <div className="flex flex-wrap gap-2">
                   <Button
                     onClick={pull}
-                    disabled={busy || running || !selected.activities}
+                    disabled={
+                      busy ||
+                      running ||
+                      (!selected.activities && !(selected.health ?? false))
+                    }
                   >
                     {m.garmin_personal_sync()}
                   </Button>
@@ -280,6 +297,23 @@ function PersonalConnection({ userId }: { userId: number }) {
                       : ''}
                   </p>
                 )}
+                {value.result &&
+                  (value.result.healthImported ?? 0) +
+                    (value.result.healthSkipped ?? 0) +
+                    (value.result.healthFailed ?? 0) >
+                    0 && (
+                    <p>
+                      {m.garmin_personal_health_result({
+                        count: String(value.result.healthImported ?? 0),
+                      })}
+                      {(value.result.healthSkipped ?? 0) > 0
+                        ? ` ${m.garmin_personal_health_skipped({ count: String(value.result.healthSkipped) })}`
+                        : ''}
+                      {(value.result.healthFailed ?? 0) > 0
+                        ? ` ${m.garmin_personal_health_failed({ count: String(value.result.healthFailed) })}`
+                        : ''}
+                    </p>
+                  )}
               </>
             )}
           </>

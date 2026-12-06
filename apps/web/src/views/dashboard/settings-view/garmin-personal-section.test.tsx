@@ -107,7 +107,12 @@ describe('Garmin Personal settings', () => {
     );
     await render();
     expect(api.connect).toHaveBeenCalledWith(
-      { apiKey: 'synthetic-personal-key', activities: false, automatic: false },
+      {
+        apiKey: 'synthetic-personal-key',
+        activities: false,
+        health: false,
+        automatic: false,
+      },
       expect.anything(),
     );
     expect(key().value).toBe('');
@@ -165,7 +170,7 @@ describe('Garmin Personal settings', () => {
       };
       api.status.mockResolvedValue(data);
       await render();
-      for (const id of ['activities', 'automatic']) {
+      for (const id of ['activities', 'health', 'automatic']) {
         const checkbox = element.querySelector<HTMLButtonElement>(
           '#garmin-personal-' + id,
         )!;
@@ -183,14 +188,12 @@ describe('Garmin Personal settings', () => {
         }),
       );
       await render();
-      expect(
-        element.querySelector<HTMLButtonElement>('#garmin-personal-activities')!
-          .disabled,
-      ).toBe(false);
-      expect(
-        element.querySelector<HTMLButtonElement>('#garmin-personal-automatic')!
-          .disabled,
-      ).toBe(false);
+      for (const id of ['activities', 'health', 'automatic']) {
+        expect(
+          element.querySelector<HTMLButtonElement>('#garmin-personal-' + id)!
+            .disabled,
+        ).toBe(false);
+      }
     },
   );
   it('shows unsupported files as skipped separately from failures and matches', async () => {
@@ -241,5 +244,85 @@ describe('Garmin Personal settings', () => {
     expect(element.querySelector('[role=alert]')?.textContent).toBe(
       'garmin_personal_key_required',
     );
+  });
+  it('sends the health consent separately from the activities consent', async () => {
+    api.connect.mockResolvedValue({
+      ...disconnected,
+      connected: true,
+      preferences: { activities: false, health: true, automatic: false },
+      status: 'idle',
+    });
+    await render();
+    expect(
+      element
+        .querySelector('#garmin-personal-health')
+        ?.getAttribute('data-state'),
+    ).toBe('unchecked');
+    await act(async () =>
+      element
+        .querySelector<HTMLButtonElement>('#garmin-personal-health')!
+        .click(),
+    );
+    await fill(key(), 'synthetic-personal-key');
+    await act(async () =>
+      element
+        .querySelector('form')!
+        .dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        ),
+    );
+    await render();
+    expect(api.connect).toHaveBeenCalledWith(
+      {
+        apiKey: 'synthetic-personal-key',
+        activities: false,
+        health: true,
+        automatic: false,
+      },
+      expect.anything(),
+    );
+  });
+  it('enables the pull button for a health-only connection but not for an empty one', async () => {
+    api.status.mockResolvedValue({
+      ...disconnected,
+      connected: true,
+      preferences: { activities: false, health: true, automatic: false },
+      status: 'completed',
+    });
+    await render();
+    expect(button('garmin_personal_sync').disabled).toBe(false);
+    await act(async () =>
+      cache.setQueryData(['garmin-personal', 1], {
+        ...disconnected,
+        connected: true,
+        preferences: { activities: false, automatic: false },
+        status: 'completed',
+      }),
+    );
+    await render();
+    expect(button('garmin_personal_sync').disabled).toBe(true);
+  });
+  it('shows health metric counts separately from activity counts', async () => {
+    api.status.mockResolvedValue({
+      ...disconnected,
+      connected: true,
+      status: 'completed',
+      result: {
+        imported: 1,
+        matched: 0,
+        skipped: 0,
+        failed: 0,
+        needsReview: 0,
+        pending: 0,
+        truncated: false,
+        healthImported: 39,
+        healthSkipped: 1,
+        healthFailed: 0,
+      },
+    });
+    await render();
+    expect(element.textContent).toContain('garmin_personal_health_result');
+    expect(element.textContent).toContain('garmin_personal_health_skipped');
+    expect(element.textContent).not.toContain('garmin_personal_health_failed');
   });
 });

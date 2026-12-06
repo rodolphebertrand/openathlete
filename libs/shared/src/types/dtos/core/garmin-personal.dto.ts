@@ -13,6 +13,8 @@ const date = z
 export const garminPersonalPreferencesSchema = z
   .object({
     activities: z.boolean(),
+    /** Health-metric sync; optional so clients predating the feature keep working. */
+    health: z.boolean().optional(),
     automatic: z.boolean(),
   })
   .strict();
@@ -65,6 +67,10 @@ export const garminPersonalResultSchema = z
     failed: z.number().int().nonnegative(),
     pending: z.number().int().nonnegative(),
     truncated: z.boolean(),
+    // Older persisted results predate health-metric sync; defaults keep them parsable.
+    healthImported: z.number().int().nonnegative().default(0),
+    healthSkipped: z.number().int().nonnegative().default(0),
+    healthFailed: z.number().int().nonnegative().default(0),
   })
   .strict();
 export const garminPersonalStatusSchema = z
