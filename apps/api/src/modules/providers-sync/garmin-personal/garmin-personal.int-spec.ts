@@ -54,13 +54,16 @@ jest.mock('@garmin/fitsdk', () => {
   return { ...sdk, Decoder };
 });
 
-function activityZip(sport = 'cycling', fileType = 'activity') {
+function activityZip(
+  sport = 'cycling',
+  fileType = 'activity',
+  startIso = '2020-01-02T09:00:00Z',
+) {
   const sdk = process.getBuiltinModule('module').createRequire(__filename)(
     '@garmin/fitsdk',
   );
   const encoder = new sdk.Encoder();
-  const start =
-    (Date.parse('2020-01-02T09:00:00Z') - Date.UTC(1989, 11, 31)) / 1000;
+  const start = (Date.parse(startIso) - Date.UTC(1989, 11, 31)) / 1000;
   encoder.onMesg(0, {
     type: fileType,
     manufacturer: 'development',
@@ -96,6 +99,59 @@ const dto = {
   automatic: false,
 };
 const range = { startDate: '2020-01-01', endDate: '2020-01-28' };
+// Synthetic Garmin health payloads shaped like the probed Personal API responses.
+const healthDay = '2020-01-05';
+const healthSummary = {
+  calendarDate: healthDay,
+  movement: {
+    steps: { value: 8432, distanceInMeters: 6210 },
+    floorsAscended: { value: 4 },
+  },
+  calories: { burnedTotal: 2070, burnedActive: 420, burnedResting: 1650 },
+  heartRate: { restingValue: 52, minValue: 44, maxValue: 152 },
+  intensityMinutes: { moderate: 22, vigorous: 8 },
+  stress: {
+    avgLevel: 32,
+    maxLevel: 68,
+    totalDurationInMillis: 78720000,
+    restDurationInMillis: 42780000,
+    activityDurationInMillis: 5400000,
+    lowStressDurationInMillis: 26040000,
+    mediumStressDurationInMillis: 1680000,
+    highStressDurationInMillis: 120000,
+  },
+  bodyBattery: { chargedValue: 21, drainedValue: 44 },
+  respiration: { avgValue: 14 },
+  pulseOx: { avgValue: 98, minValue: 91 },
+};
+const sleepSummary = {
+  calendarDate: healthDay,
+  sleepTimeSeconds: 25740,
+  deepSleepSeconds: 3960,
+  lightSleepSeconds: 15480,
+  remSleepSeconds: 5400,
+  awakeSleepSeconds: 900,
+  napTimeSeconds: 0,
+  averageRespirationValue: 13,
+  averageSpO2Value: 96,
+};
+const hrvSummary = {
+  calendarDate: healthDay,
+  weeklyAvg: 40,
+  lastNightAvg: 36,
+  lastNight5MinHigh: 54,
+};
+const maxmetEntry = {
+  generic: { calendarDate: healthDay, vo2MaxValue: 58 },
+  cycling: { calendarDate: healthDay, vo2MaxValue: 59 },
+};
+const weightEntry = {
+  calendarDate: healthDay,
+  weight: 62800,
+  bmi: 21.48,
+  bodyFat: null,
+  bodyWater: null,
+};
 
 describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
   let prisma: PrismaService;
@@ -130,6 +186,11 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
     get: jest.fn(),
     activities: jest.fn(),
     download: jest.fn(),
+    dailySummaries: jest.fn(),
+    sleepSummaries: jest.fn(),
+    weightAll: jest.fn(),
+    hrvDaily: jest.fn(),
+    maxmetDaily: jest.fn(),
   };
   const send = (
     path: string,
@@ -221,6 +282,11 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
       { activityId: '987654', activityName: 'Synthetic ride' },
     ]);
     client.download.mockResolvedValue(activityZip());
+    client.dailySummaries.mockResolvedValue([]);
+    client.sleepSummaries.mockResolvedValue([]);
+    client.weightAll.mockResolvedValue([]);
+    client.hrvDaily.mockResolvedValue([]);
+    client.maxmetDaily.mockResolvedValue([]);
     processing.addActivityProcessingJob.mockReset().mockResolvedValue({});
     processing.addTrainingLoadRecalcJob
       .mockReset()
@@ -809,7 +875,7 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
     expect(
       (
         await send('/sync', 'POST', {
-          startDate: '2020-01-01',
+          startDate: '2018-01-01',
           endDate: '2020-02-28',
         })
       ).status,
@@ -830,5 +896,190 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
       automatic: false,
     });
     expect((await send('/sync', 'POST', range)).status).toBe(400);
+  });
+  it('accepts a full year of history and rejects one day more', async () => {
+    await service.connect(DELETED_USER_ID, dto);
+    expect(
+      (
+        await send('/sync', 'POST', {
+          startDate: '2019-01-01',
+          endDate: '2020-01-02',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await send('/sync', 'POST', {
+          startDate: '2019-01-01',
+          endDate: '2020-01-01',
+        })
+      ).status,
+    ).toBe(202);
+  });
+  it('imports a range longer than one window as consecutive Garmin searches', async () => {
+    await service.connect(DELETED_USER_ID, dto);
+    client.activities.mockImplementation(
+      async (
+        _credentials: unknown,
+        startDate: string,
+        _endDate: string,
+        start: number,
+      ) => {
+        if (start !== 0) return [];
+        const activityId = {
+          '2020-01-01': '111',
+          '2020-01-29': '222',
+          '2020-02-26': '333',
+        }[startDate];
+        return activityId
+          ? [{ activityId, activityName: `Ride ${activityId}` }]
+          : [];
+      },
+    );
+    const starts: Record<string, string> = {
+      '111': '2020-01-05T09:00:00Z',
+      '222': '2020-02-01T09:00:00Z',
+      '333': '2020-03-01T09:00:00Z',
+    };
+    client.download.mockImplementation(
+      async (_credentials: unknown, activityId: string) =>
+        activityZip('cycling', 'activity', starts[activityId]),
+    );
+    const c = await connection();
+    const result = await service.run({
+      connectionId: c.id,
+      version: c.version,
+      startDate: '2020-01-01',
+      endDate: '2020-03-10',
+      automatic: false,
+    });
+    expect(result).toMatchObject({ imported: 3, truncated: false });
+    const calls = client.activities.mock.calls as Array<
+      [unknown, string, string, number]
+    >;
+    expect(calls.map((call) => [call[1], call[2]])).toEqual([
+      ['2020-01-01', '2020-01-28'],
+      ['2020-01-29', '2020-02-25'],
+      ['2020-02-26', '2020-03-10'],
+    ]);
+    expect((await connection()).status).toBe('completed');
+  });
+  it('upserts Garmin health metrics with source attribution and unit conversions', async () => {
+    await service.connect(DELETED_USER_ID, { ...dto, health: true });
+    client.dailySummaries.mockResolvedValue([healthSummary]);
+    client.sleepSummaries.mockResolvedValue([sleepSummary]);
+    client.hrvDaily.mockResolvedValue([hrvSummary]);
+    client.maxmetDaily.mockResolvedValue([maxmetEntry]);
+    client.weightAll.mockResolvedValue([weightEntry]);
+    const result = await run();
+    expect(result).toMatchObject({
+      imported: 1,
+      healthImported: 39,
+      healthSkipped: 0,
+      healthFailed: 0,
+    });
+    const weight = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'WEIGHT' },
+    });
+    expect(weight.value).toBeCloseTo(62.8);
+    expect(weight.source).toBe('GARMIN');
+    const sleep = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'SLEEP_DURATION' },
+    });
+    expect(sleep.value).toBeCloseTo(7.15);
+    const distance = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'DAILY_DISTANCE' },
+    });
+    expect(distance.value).toBeCloseTo(6.21);
+    const activeMinutes = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'DAILY_ACTIVE_MINUTES' },
+    });
+    expect(activeMinutes.value).toBe(30);
+    expect(
+      await prisma.athleteMetric.count({
+        where: { athleteId: 2001, source: 'GARMIN' },
+      }),
+    ).toBe(39);
+  });
+  it('never overwrites another provider health value but refreshes Garmin and manual ones', async () => {
+    await service.connect(DELETED_USER_ID, { ...dto, health: true });
+    client.weightAll.mockResolvedValue([weightEntry]);
+    await prisma.athleteMetric.create({
+      data: {
+        athleteId: 2001,
+        type: 'WEIGHT',
+        date: new Date(`${healthDay}T00:00:00.000Z`),
+        value: 80,
+        source: 'COROS',
+      },
+    });
+    await prisma.athleteMetric.create({
+      data: {
+        athleteId: 2001,
+        type: 'BMI',
+        date: new Date(`${healthDay}T00:00:00.000Z`),
+        value: 99,
+        source: null,
+      },
+    });
+    const result = await run();
+    expect(result).toMatchObject({ healthImported: 1, healthSkipped: 1 });
+    const corosWeight = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'WEIGHT' },
+    });
+    expect(corosWeight.value).toBe(80);
+    expect(corosWeight.source).toBe('COROS');
+    const bmi = await prisma.athleteMetric.findFirstOrThrow({
+      where: { athleteId: 2001, type: 'BMI' },
+    });
+    expect(bmi.value).toBeCloseTo(21.48);
+    expect(bmi.source).toBe('GARMIN');
+  });
+  it('syncs health for a health-only connection without touching activities', async () => {
+    await service.connect(DELETED_USER_ID, {
+      apiKey: 'synthetic-personal-key',
+      activities: false,
+      health: true,
+      automatic: false,
+    });
+    client.hrvDaily.mockResolvedValue([hrvSummary]);
+    const result = await run();
+    expect(result).toMatchObject({ healthImported: 3, healthFailed: 0 });
+    expect(client.activities).not.toHaveBeenCalled();
+    expect(client.download).not.toHaveBeenCalled();
+    expect(await prisma.garminPersonalItem.count()).toBe(0);
+  });
+  it('degrades the result when one health endpoint returns an unexpected shape', async () => {
+    await service.connect(DELETED_USER_ID, { ...dto, health: true });
+    client.dailySummaries.mockRejectedValue(
+      new GarminPersonalError('invalid_response'),
+    );
+    client.hrvDaily.mockResolvedValue([hrvSummary]);
+    const result = await run();
+    expect(result).toMatchObject({ healthImported: 3, healthFailed: 1 });
+    expect((await connection()).status).toBe('partial');
+  });
+  it('chunks health requests within Garmin per-endpoint range caps', async () => {
+    await service.connect(DELETED_USER_ID, { ...dto, health: true });
+    const c = await connection();
+    await service.run({
+      connectionId: c.id,
+      version: c.version,
+      startDate: '2019-12-01',
+      endDate: '2020-01-28',
+      automatic: false,
+    });
+    const sleepCalls = client.sleepSummaries.mock.calls as Array<
+      [unknown, string, string]
+    >;
+    expect(sleepCalls.length).toBeGreaterThan(1);
+    for (const [, start, end] of sleepCalls) {
+      const days = (Date.parse(end) - Date.parse(start)) / 86400000;
+      expect(days).toBeLessThanOrEqual(30);
+    }
+    // The v2 daily summaries endpoint handles the whole 59-day range in one call.
+    expect(client.dailySummaries.mock.calls).toHaveLength(1);
+    expect(client.dailySummaries.mock.calls[0][1]).toBe('2019-12-01');
+    expect(client.dailySummaries.mock.calls[0][2]).toBe('2020-01-28');
   });
 });

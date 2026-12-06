@@ -13,6 +13,8 @@ const date = z
 export const garminPersonalPreferencesSchema = z
   .object({
     activities: z.boolean(),
+    /** Health-metric sync; optional so clients predating the feature keep working. */
+    health: z.boolean().optional(),
     automatic: z.boolean(),
   })
   .strict();
@@ -37,11 +39,11 @@ export const garminPersonalSyncSchema = z
       const days = (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
       return (
         days >= 0 &&
-        days < 28 &&
+        days <= 365 &&
         endDate <= new Date().toISOString().slice(0, 10)
       );
     },
-    { message: 'Choose up to 28 calendar days ending today or earlier' },
+    { message: 'Choose up to 366 calendar days ending today or earlier' },
   );
 export type GarminPersonalPreferences = z.infer<
   typeof garminPersonalPreferencesSchema
@@ -65,6 +67,10 @@ export const garminPersonalResultSchema = z
     failed: z.number().int().nonnegative(),
     pending: z.number().int().nonnegative(),
     truncated: z.boolean(),
+    // Older persisted results predate health-metric sync; defaults keep them parsable.
+    healthImported: z.number().int().nonnegative().default(0),
+    healthSkipped: z.number().int().nonnegative().default(0),
+    healthFailed: z.number().int().nonnegative().default(0),
   })
   .strict();
 export const garminPersonalStatusSchema = z

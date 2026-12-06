@@ -140,4 +140,109 @@ describe('Garmin documented Personal API transport', () => {
       client.activities(credentials, '2026-01-01', '2026-01-02', 0),
     ).rejects.toMatchObject({ code: 'invalid_response' });
   });
+  it('fetches v2 daily summaries with date filters and Bearer authentication', async () => {
+    request.mockResolvedValue({
+      data: JSON.stringify({
+        data: [
+          {
+            calendarDate: '2026-12-05',
+            movement: { steps: { value: 8432, distanceInMeters: 6210 } },
+            heartRate: { restingValue: 52 },
+          },
+        ],
+      }),
+    });
+    expect(
+      await client.dailySummaries(credentials, '2026-12-01', '2026-12-05'),
+    ).toEqual([
+      {
+        calendarDate: '2026-12-05',
+        movement: { steps: { value: 8432, distanceInMeters: 6210 } },
+        heartRate: { restingValue: 52 },
+      },
+    ]);
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://personal.connectapi.garmin.com/usersummary-service/v2/dailysummaries',
+        params: { startDate: '2026-12-01', endDate: '2026-12-05' },
+        headers: expect.objectContaining({
+          Authorization: 'Bearer synthetic-token',
+        }),
+      }),
+    );
+  });
+  it('fetches sleep summaries with date filters', async () => {
+    request.mockResolvedValue({
+      data: JSON.stringify([
+        { calendarDate: '2026-12-05', sleepTimeSeconds: 25740 },
+      ]),
+    });
+    expect(
+      await client.sleepSummaries(credentials, '2026-12-01', '2026-12-05'),
+    ).toEqual([{ calendarDate: '2026-12-05', sleepTimeSeconds: 25740 }]);
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://personal.connectapi.garmin.com/sleep-service/sleep/dailySleepSummariesByDate',
+        params: { startDate: '2026-12-01', endDate: '2026-12-05' },
+      }),
+    );
+  });
+  it('queries weight, HRV and maxmet with validated path dates', async () => {
+    request
+      .mockResolvedValueOnce({
+        data: JSON.stringify([
+          { calendarDate: '2026-12-06', weight: 62800, bmi: 21.48 },
+        ]),
+      })
+      .mockResolvedValueOnce({
+        data: JSON.stringify({
+          hrvSummaries: [
+            { calendarDate: '2026-12-05', weeklyAvg: 40, lastNightAvg: 36 },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        data: JSON.stringify([
+          { generic: { calendarDate: '2026-12-05', vo2MaxValue: 58 } },
+        ]),
+      });
+    expect(
+      await client.weightAll(credentials, '2026-12-01', '2026-12-06'),
+    ).toEqual([{ calendarDate: '2026-12-06', weight: 62800, bmi: 21.48 }]);
+    expect(request.mock.calls[0][0].url).toContain(
+      '/weight-service/weight/all/2026-12-01/2026-12-06',
+    );
+    expect(
+      await client.hrvDaily(credentials, '2026-12-01', '2026-12-06'),
+    ).toEqual([
+      { calendarDate: '2026-12-05', weeklyAvg: 40, lastNightAvg: 36 },
+    ]);
+    expect(request.mock.calls[1][0].url).toContain(
+      '/hrv-service/hrv/daily/2026-12-01/2026-12-06',
+    );
+    expect(
+      await client.maxmetDaily(credentials, '2026-12-01', '2026-12-06'),
+    ).toEqual([{ generic: { calendarDate: '2026-12-05', vo2MaxValue: 58 } }]);
+    expect(request.mock.calls[2][0].url).toContain(
+      '/metrics-service/metrics/maxmet/daily/2026-12-01/2026-12-06',
+    );
+  });
+  it('rejects malformed health payloads without exposing them', async () => {
+    request.mockResolvedValue({ data: JSON.stringify({ unexpected: true }) });
+    await expect(
+      client.dailySummaries(credentials, '2026-12-01', '2026-12-05'),
+    ).rejects.toMatchObject({ code: 'invalid_response' });
+    request.mockResolvedValue({
+      data: JSON.stringify({ hrvSummaries: 'nope' }),
+    });
+    await expect(
+      client.hrvDaily(credentials, '2026-12-01', '2026-12-05'),
+    ).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+  it('refuses to interpolate unsafe dates into health paths', async () => {
+    await expect(
+      client.weightAll(credentials, '../profile', '2026-12-06'),
+    ).rejects.toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  });
 });

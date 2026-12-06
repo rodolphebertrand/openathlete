@@ -6,6 +6,7 @@ model GarminPersonalConnection {
   encryptedCredentials String?              @map("encrypted_credentials")
   version              Int                  @default(1)
   activities           Boolean              @default(false)
+  health               Boolean              @default(false)
   automatic            Boolean              @default(false)
   status               String               @default("idle")
   leaseId              String?              @map("lease_id")

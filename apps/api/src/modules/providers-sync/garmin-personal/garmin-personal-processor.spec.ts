@@ -64,7 +64,7 @@ describe('Garmin Personal scheduling', () => {
       expect.objectContaining({
         where: {
           automatic: true,
-          activities: true,
+          OR: [{ activities: true }, { health: true }],
           encryptedCredentials: { not: null },
           status: { not: 'key_required' },
         },

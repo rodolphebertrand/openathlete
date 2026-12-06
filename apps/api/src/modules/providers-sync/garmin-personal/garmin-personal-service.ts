@@ -15,7 +15,12 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
-import { GarminPersonalConnection, Prisma } from '@openathlete/database';
+import {
+  ConnectorProvider,
+  GarminPersonalConnection,
+  MetricType,
+  Prisma,
+} from '@openathlete/database';
 import {
   ApiEnvSchemaType,
   ConnectGarminPersonal,
@@ -29,6 +34,7 @@ import {
 } from '@openathlete/shared';
 
 import { CoachActivityNoticeEvent } from '../../../events/coach-activity-notice.event';
+import { hasHeartRateProfile } from '../../core/helpers/heart-rate-profile';
 import { prepareManualFit } from '../../core/helpers/manual-fit-import';
 import { FitParserStrategy } from '../../core/helpers/strategies/fit-parser.strategy';
 import { PrismaService } from '../../prisma/services/prisma.service';
@@ -39,6 +45,14 @@ import {
   GarminPersonalError,
   PersonalCredentials,
 } from './garmin-personal-client';
+import {
+  type GarminHealthValue,
+  mapDailySummaries,
+  mapHrv,
+  mapMaxmet,
+  mapSleepSummaries,
+  mapWeight,
+} from './garmin-personal-health';
 
 export const PERSONAL_QUEUE = 'garmin-personal-sync';
 export const PERSONAL_QUEUE_TTL_MS = 5 * 60000;
@@ -56,8 +70,11 @@ const emptyResult = (): GarminPersonalResult => ({
   failed: 0,
   pending: 0,
   truncated: false,
+  healthImported: 0,
+  healthSkipped: 0,
+  healthFailed: 0,
 });
-const defaults = { activities: false, automatic: false };
+const defaults = { activities: false, health: false, automatic: false };
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 
 export function extractPersonalFit(zipBytes: Buffer): Buffer {
@@ -79,6 +96,35 @@ export function extractPersonalFit(zipBytes: Buffer): Buffer {
   } catch {
     throw new GarminPersonalError('invalid_response');
   }
+}
+
+/** Garmin's activity search is proven for windows of at most 28 calendar
+ * days; longer imports walk the whole range as consecutive windows, oldest
+ * first, so a multi-year backfill reuses the same bounded request shape.
+ * Windows are contiguous (no overlap), assuming Garmin's date filter is
+ * inclusive of both bounds on the activity start date; the per-activity
+ * (connectionId, externalId) dedup absorbs any boundary duplicate. On a long
+ * backfill a transient Garmin 429 fails the run, but BullMQ retries it and
+ * the dedup keeps the retry idempotent. */
+export const PERSONAL_SYNC_WINDOW_DAYS = 28;
+export function syncWindows(
+  startDate: string,
+  endDate: string,
+  windowDays = PERSONAL_SYNC_WINDOW_DAYS,
+): Array<{ startDate: string; endDate: string }> {
+  const windows: Array<{ startDate: string; endDate: string }> = [];
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  const span = (windowDays - 1) * 86400000;
+  let cursor = Date.parse(`${startDate}T00:00:00Z`);
+  while (cursor <= end) {
+    const windowEnd = Math.min(cursor + span, end);
+    windows.push({
+      startDate: new Date(cursor).toISOString().slice(0, 10),
+      endDate: new Date(windowEnd).toISOString().slice(0, 10),
+    });
+    cursor = windowEnd + 86400000;
+  }
+  return windows;
 }
 
 @Injectable()
@@ -173,7 +219,11 @@ export class GarminPersonalService {
       connected: !!c?.encryptedCredentials,
       activeUntil: this.activeUntil(c)?.toISOString() ?? null,
       preferences: c
-        ? { activities: c.activities, automatic: c.automatic }
+        ? {
+            activities: c.activities,
+            health: c.health,
+            automatic: c.automatic,
+          }
         : defaults,
       status: c?.status ?? 'disconnected',
       error: c?.error ?? null,
@@ -209,6 +259,7 @@ export class GarminPersonalService {
           JSON.stringify(credentials),
         ),
         activities: dto.activities,
+        health: dto.health ?? false,
         automatic: dto.automatic,
         status: 'idle',
         error: null,
@@ -298,7 +349,8 @@ export class GarminPersonalService {
       if (!c?.encryptedCredentials || c.status === 'key_required')
         throw new BadRequestException('key_required');
       c = await this.recoverStale(tx, c);
-      if (!c.activities) throw new BadRequestException('imports_disabled');
+      if (!c.activities && !c.health)
+        throw new BadRequestException('imports_disabled');
       if (this.activeUntil(c)) return null;
       return tx.garminPersonalConnection.update({
         where: { id: c.id },
@@ -341,7 +393,7 @@ export class GarminPersonalService {
   private async current(
     tx: Prisma.TransactionClient,
     c: GarminPersonalConnection,
-    kind: 'activities',
+    kind: 'activities' | 'health',
   ) {
     await this.lock(tx, c.athleteId);
     const current = await tx.garminPersonalConnection.findUnique({
@@ -502,7 +554,11 @@ export class GarminPersonalService {
       where: { id: job.connectionId },
     });
     const c = stored ? await this.readConnection(stored.athleteId) : null;
-    if (!c?.encryptedCredentials || c.version !== job.version || !c.activities)
+    if (
+      !c?.encryptedCredentials ||
+      c.version !== job.version ||
+      (!c.activities && !c.health)
+    )
       return;
     if (c.status === 'key_required')
       throw new GarminPersonalError('key_required');
@@ -572,86 +628,257 @@ export class GarminPersonalService {
         }
       };
       if (c.activities) {
-        for (let start = 0; start < 1000; start += 100) {
-          const activities = await request(() =>
-            this.client.activities(
-              credentials,
+        for (const window of syncWindows(job.startDate, job.endDate)) {
+          for (let start = 0; start < 1000; start += 100) {
+            const activities = await request(() =>
+              this.client.activities(
+                credentials,
+                window.startDate,
+                window.endDate,
+                start,
+              ),
+            );
+            for (const activity of activities) {
+              await persist();
+              try {
+                const identity = {
+                  connectionId: c.id,
+                  externalId: activity.activityId,
+                };
+                const old = await this.prisma.garminPersonalItem.findUnique({
+                  where: { connectionId_externalId: identity },
+                });
+                const saved = old
+                  ? { item: old, created: false }
+                  : await this.importDownloadedActivity(
+                      c,
+                      activity.activityId,
+                      activity.activityName ?? 'Garmin',
+                      () =>
+                        request(() =>
+                          this.client.download(
+                            credentials,
+                            activity.activityId,
+                          ),
+                        ),
+                    );
+                // Like a webhook import: coach notice, weather, push and AI
+                // summary. A retry of an earlier run's processing stays quiet.
+                const isNew = job.automatic === true && saved.created;
+                if (saved.item.skipReason) result.skipped++;
+                else if (saved.item.needsReview) result.needsReview++;
+                else if (saved.created) result.imported++;
+                else result.matched++;
+                if (
+                  saved.item.processingPending &&
+                  saved.item.eventActivityId
+                ) {
+                  try {
+                    const a = await this.prisma.eventActivity.findUniqueOrThrow(
+                      {
+                        where: { eventActivityId: saved.item.eventActivityId },
+                      },
+                    );
+                    if (isNew)
+                      this.emitter?.emit(
+                        CoachActivityNoticeEvent.SLUG,
+                        new CoachActivityNoticeEvent({
+                          eventId: a.eventId,
+                          kind: 'ACTIVITY',
+                          deliveryKey: `import:${a.eventId}`,
+                        }),
+                      );
+                    await this.processing.addActivityProcessingJob(
+                      a.eventActivityId,
+                      a.eventId,
+                      !isNew,
+                    );
+                    await this.prisma.garminPersonalItem.update({
+                      where: { id: saved.item.id },
+                      data: { processingPending: false },
+                    });
+                  } catch {
+                    result.pending++;
+                  }
+                }
+              } catch (error) {
+                if (
+                  error instanceof GarminPersonalError &&
+                  error.code !== 'invalid_response' &&
+                  error.code !== 'access_denied'
+                )
+                  throw error;
+                result.failed++;
+              }
+            }
+            if (activities.length < 100) break;
+            if (start === 900) result.truncated = true;
+          }
+        }
+      }
+      if (c.health) {
+        // TRIMP needs both an HR max and a resting HR: remember whether the
+        // profile is already complete, so a health sync supplying the first
+        // resting HR recomputes the loads like every other provider does
+        // (see savingCompletesHeartRateProfile).
+        const hadHeartRateProfile = await hasHeartRateProfile(
+          this.prisma,
+          c.athleteId,
+        );
+        let profileTypeImported = false;
+        // Garmin enforces different maximum range lengths per health endpoint
+        // (probed 2026-12): sleep summaries cap around 30 days, weights below
+        // 366, the summaries endpoints handle a year. Keep a margin below the
+        // caps; windows are contiguous and upserts make overlaps harmless.
+        const healthEndpoints: Array<{
+          windowDays: number;
+          fetch: (window: {
+            startDate: string;
+            endDate: string;
+          }) => Promise<GarminHealthValue[]>;
+        }> = [
+          {
+            windowDays: 180,
+            fetch: async (w) =>
+              mapDailySummaries(
+                await request(() =>
+                  this.client.dailySummaries(
+                    credentials,
+                    w.startDate,
+                    w.endDate,
+                  ),
+                ),
+              ),
+          },
+          {
+            windowDays: 30,
+            fetch: async (w) =>
+              mapSleepSummaries(
+                await request(() =>
+                  this.client.sleepSummaries(
+                    credentials,
+                    w.startDate,
+                    w.endDate,
+                  ),
+                ),
+              ),
+          },
+          {
+            windowDays: 180,
+            fetch: async (w) =>
+              mapWeight(
+                await request(() =>
+                  this.client.weightAll(credentials, w.startDate, w.endDate),
+                ),
+              ),
+          },
+          {
+            windowDays: 180,
+            fetch: async (w) =>
+              mapHrv(
+                await request(() =>
+                  this.client.hrvDaily(credentials, w.startDate, w.endDate),
+                ),
+              ),
+          },
+          {
+            windowDays: 180,
+            fetch: async (w) =>
+              mapMaxmet(
+                await request(() =>
+                  this.client.maxmetDaily(credentials, w.startDate, w.endDate),
+                ),
+              ),
+          },
+        ];
+        for (const endpoint of healthEndpoints) {
+          try {
+            for (const window of syncWindows(
               job.startDate,
               job.endDate,
-              start,
-            ),
-          );
-          for (const activity of activities) {
-            await persist();
-            try {
-              const identity = {
-                connectionId: c.id,
-                externalId: activity.activityId,
-              };
-              const old = await this.prisma.garminPersonalItem.findUnique({
-                where: { connectionId_externalId: identity },
-              });
-              const saved = old
-                ? { item: old, created: false }
-                : await this.importDownloadedActivity(
-                    c,
-                    activity.activityId,
-                    activity.activityName ?? 'Garmin',
-                    () =>
-                      request(() =>
-                        this.client.download(credentials, activity.activityId),
-                      ),
-                  );
-              // Like a webhook import: coach notice, weather, push and AI
-              // summary. A retry of an earlier run's processing stays quiet.
-              const isNew = job.automatic === true && saved.created;
-              if (saved.item.skipReason) result.skipped++;
-              else if (saved.item.needsReview) result.needsReview++;
-              else if (saved.created) result.imported++;
-              else result.matched++;
-              if (saved.item.processingPending && saved.item.eventActivityId) {
-                try {
-                  const a = await this.prisma.eventActivity.findUniqueOrThrow({
-                    where: { eventActivityId: saved.item.eventActivityId },
+              endpoint.windowDays,
+            )) {
+              for (const value of await endpoint.fetch(window)) {
+                const date = new Date(`${value.date}T00:00:00.000Z`);
+                // Conditional write: only rows this sync owns (Garmin or
+                // hand-entered) are ever updated, so a concurrent write from
+                // another provider can never be clobbered by a stale read.
+                const updated = await this.prisma.athleteMetric.updateMany({
+                  where: {
+                    athleteId: c.athleteId,
+                    type: value.type,
+                    date,
+                    OR: [
+                      { source: null },
+                      { source: ConnectorProvider.GARMIN },
+                    ],
+                  },
+                  data: {
+                    value: value.value,
+                    source: ConnectorProvider.GARMIN,
+                  },
+                });
+                if (updated.count === 0) {
+                  const existing = await this.prisma.athleteMetric.findUnique({
+                    where: {
+                      athleteId_type_date: {
+                        athleteId: c.athleteId,
+                        type: value.type,
+                        date,
+                      },
+                    },
+                    select: { athleteMetricId: true },
                   });
-                  if (isNew)
-                    this.emitter?.emit(
-                      CoachActivityNoticeEvent.SLUG,
-                      new CoachActivityNoticeEvent({
-                        eventId: a.eventId,
-                        kind: 'ACTIVITY',
-                        deliveryKey: `import:${a.eventId}`,
-                      }),
-                    );
-                  await this.processing.addActivityProcessingJob(
-                    a.eventActivityId,
-                    a.eventId,
-                    !isNew,
-                  );
-                  await this.prisma.garminPersonalItem.update({
-                    where: { id: saved.item.id },
-                    data: { processingPending: false },
+                  if (existing) {
+                    // Owned by another provider: leave it alone.
+                    result.healthSkipped++;
+                    continue;
+                  }
+                  await this.prisma.athleteMetric.create({
+                    data: {
+                      athleteId: c.athleteId,
+                      type: value.type,
+                      date,
+                      value: value.value,
+                      source: ConnectorProvider.GARMIN,
+                    },
                   });
-                } catch {
-                  result.pending++;
                 }
+                if (value.type === MetricType.HR_REST) {
+                  profileTypeImported = true;
+                }
+                result.healthImported++;
               }
-            } catch (error) {
-              if (
-                error instanceof GarminPersonalError &&
-                error.code !== 'invalid_response' &&
-                error.code !== 'access_denied'
-              )
-                throw error;
-              result.failed++;
             }
+            // Lease heartbeat + refreshed-token persistence once per endpoint.
+            await persist();
+          } catch (error) {
+            // Same policy as the activity import: only response-shape issues
+            // degrade this endpoint; key problems, rate limits and outages fail
+            // the job so BullMQ retries (health upserts are idempotent).
+            if (
+              error instanceof GarminPersonalError &&
+              error.code === 'invalid_response'
+            ) {
+              result.healthFailed++;
+              continue;
+            }
+            throw error;
           }
-          if (activities.length < 100) break;
-          if (start === 900) result.truncated = true;
+        }
+        if (
+          profileTypeImported &&
+          !hadHeartRateProfile &&
+          (await hasHeartRateProfile(this.prisma, c.athleteId))
+        ) {
+          // This sync completed the HR profile for the first time: TRIMP
+          // loads are stale and recomputed, like every other provider.
+          await this.processing.addTrainingLoadRecalcJob(c.athleteId);
         }
       }
       const partial =
         result.failed > 0 ||
+        result.healthFailed > 0 ||
         result.needsReview > 0 ||
         result.pending > 0 ||
         result.truncated;
