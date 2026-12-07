@@ -1,6 +1,9 @@
 import { ForbiddenException } from '@nestjs/common';
 
-import { SPORT_TYPE } from '@openathlete/shared';
+import {
+  SPORT_TYPE,
+  TRAINING_LOAD_CALCULATION_TYPE,
+} from '@openathlete/shared';
 
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
@@ -633,6 +636,51 @@ describe('StatisticsService (PostgreSQL)', () => {
     expect(running.load).toBe(0);
     expect(cycling.load).toBe(50);
     expect(running.ctl + cycling.ctl).toBeCloseTo(all.ctl, 0);
+  });
+
+  it('reads the load of the calculation type asked for', async () => {
+    const ride = await activity('ride', '2026-03-10T08:00:00Z', {
+      sport: 'CYCLING',
+    });
+    await trimp(ride.eventId, '2026-03-10', 100);
+    const { eventActivityId } = (await prisma.eventActivity.findUnique({
+      where: { eventId: ride.eventId },
+    }))!;
+    for (const [type, value] of [
+      ['POWER_TSS', 120],
+      ['FOSTER_RPE', 250],
+    ] as const) {
+      const { trainingLoadCalculationId } =
+        await prisma.trainingLoadCalculation.upsert({
+          where: {
+            athleteId_type: { athleteId: DELETED_ATHLETE_ID, type },
+          },
+          create: { athleteId: DELETED_ATHLETE_ID, type },
+          update: {},
+        });
+      await prisma.trainingLoadEntry.create({
+        data: {
+          date: new Date('2026-03-10'),
+          value,
+          calculationId: trainingLoadCalculationId,
+          activityId: eventActivityId,
+        },
+      });
+    }
+
+    const now = new Date('2026-06-01T00:00:00Z');
+    const pointOf = async (calculationType?: TRAINING_LOAD_CALCULATION_TYPE) =>
+      (
+        await service.getLoad(athlete, { ...period, calculationType }, now)
+      ).points.find(({ date }) => date === '2026-03-10')!;
+    const trimpView = await pointOf();
+    const tssView = await pointOf(TRAINING_LOAD_CALCULATION_TYPE.POWER_TSS);
+
+    expect(trimpView.load).toBe(100);
+    expect(tssView.load).toBe(120);
+    // Session RPE rides along in both views, whatever the load scale
+    expect(trimpView.sessionRpe).toBe(250);
+    expect(tssView.sessionRpe).toBe(250);
   });
 
   it('reads the monotony of the last week', async () => {

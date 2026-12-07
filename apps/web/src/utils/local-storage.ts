@@ -3,6 +3,9 @@ export const REFRESH_TOKEN = 'refresh_token';
 export const SIDEBAR_OPEN_STATES = 'sidebar_open_states';
 export const CURRENT_SPACE = 'current_space';
 export const MOBILE_SERVER_URL = 'openathlete_mobile_server_url';
+
+/** Which scale the load figures speak in: TRIMP or TSS */
+export const LOAD_CALCULATION_TYPE = 'load_calculation_type';
 export const PUSH_PROMPT_DISMISSED = 'openathlete_push_prompt_dismissed';
 export const NATIVE_SSO_ATTEMPT = 'openathlete_native_sso_attempt';
 
@@ -12,8 +15,8 @@ export const setItem = (key: string, value: string) =>
 export const removeItem = (key: string) => localStorage.removeItem(key);
 
 // Signing out keeps what belongs to the device rather than the session: the
-// server it talks to
-const KEPT_ON_CLEAR = [MOBILE_SERVER_URL];
+// server it talks to, and the scale its load figures speak in
+const KEPT_ON_CLEAR = [MOBILE_SERVER_URL, LOAD_CALCULATION_TYPE];
 
 export const clear = () => {
   const kept = KEPT_ON_CLEAR.flatMap((key) => {

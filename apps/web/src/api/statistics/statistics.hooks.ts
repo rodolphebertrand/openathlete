@@ -4,6 +4,7 @@ import {
   LabResponse,
   LabTeaserDto,
   SPORT_TYPE,
+  TRAINING_LOAD_CALCULATION_TYPE,
   isLockedStatistics,
 } from '@openathlete/shared';
 
@@ -176,13 +177,19 @@ export const useStatisticsTrendsQuery = (
   });
 
 export const useStatisticsLoadQuery = (
-  params: StatisticsSectionParams,
+  params: StatisticsSectionParams & {
+    calculationType?: TRAINING_LOAD_CALCULATION_TYPE;
+  },
   enabled: boolean,
 ) =>
   useQuery({
     ...sectionOptions(enabled),
     queryFn: () => StatisticsAPI.getLoad(params),
-    queryKey: [statisticsKeys.load, ...paramsKey(params)],
+    queryKey: [
+      statisticsKeys.load,
+      ...paramsKey(params),
+      params.calculationType ?? null,
+    ],
   });
 
 const TEASER_DAYS = 84;

@@ -20,6 +20,11 @@ const COPY: Record<
     what: m.metric_trimp_what,
     limits: m.metric_trimp_limits,
   },
+  powerTss: {
+    name: m.metric_powertss_name,
+    what: m.metric_powertss_what,
+    limits: m.metric_powertss_limits,
+  },
   ctl: {
     name: m.fitness_ctl,
     what: m.metric_ctl_what,
