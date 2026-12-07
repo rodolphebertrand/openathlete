@@ -39,6 +39,7 @@ import { uncompressActivityStream } from '../helpers/activity-stream';
 import {
   HeartRateProfile,
   TssMethod,
+  activityDayStart,
   addUtcDays,
   advanceFitness,
   calculateTrimpFromAverage,
@@ -423,6 +424,7 @@ export class TrainingLoadService {
         user: {
           select: {
             gender: true,
+            timeZone: true,
           },
         },
       },
@@ -578,17 +580,9 @@ export class TrainingLoadService {
     });
 
     const startDate = new Date(event.startDate);
-    const activityDate = new Date(
-      Date.UTC(
-        startDate.getUTCFullYear(),
-        startDate.getUTCMonth(),
-        startDate.getUTCDate(),
-        0,
-        0,
-        0,
-        0,
-      ),
-    );
+    // Bucket on the athlete's local calendar day (UTC fallback) so an evening
+    // session doesn't leak into the next UTC day and shift the daily load.
+    const activityDate = activityDayStart(startDate, athlete.user?.timeZone);
 
     if (existingEntry) {
       return await this.prisma.trainingLoadEntry.update({
