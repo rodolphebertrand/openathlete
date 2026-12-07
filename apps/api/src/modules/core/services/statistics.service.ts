@@ -13,6 +13,7 @@ import {
   SportType,
 } from '@openathlete/database';
 import {
+  GetStatisticsLoadQueryDto,
   GetStatisticsOverviewQueryDto,
   GetStatisticsSectionQueryDto,
   GetStatisticsTrendsQueryDto,
@@ -33,6 +34,7 @@ import {
   StatisticsTotalsDto,
   StatisticsTrendsDto,
   StatisticsVolumeDto,
+  TRAINING_LOAD_CALCULATION_TYPE,
   runEfficiencySports,
   statisticsGranularity,
 } from '@openathlete/shared';
@@ -681,13 +683,21 @@ export class StatisticsService {
   }
 
   /**
-   * Load and form, by day or by week on long periods. Fitness runs from the
-   * first activity, of the sport when one is asked for. Without a sport, the
-   * planned sessions carry the curve on past today.
+   * Load and form, by day or by week on long periods. `calculationType` picks
+   * the load scale (TRIMP unless asked); session RPE rides along either way.
+   * Fitness runs from the first activity, of the sport when one is asked for.
+   * Without a sport, the planned sessions carry a TRIMP curve on past today.
    */
   async getLoad(
     user: AuthUser,
-    { athleteId, from, to, sport, group }: GetStatisticsSectionQueryDto,
+    {
+      athleteId,
+      from,
+      to,
+      sport,
+      group,
+      calculationType = TRAINING_LOAD_CALCULATION_TYPE.TRIMP,
+    }: GetStatisticsLoadQueryDto,
     now = new Date(),
   ): Promise<StatisticsLoadDto> {
     await this.assertCanRead(user, athleteId);
@@ -714,28 +724,34 @@ export class StatisticsService {
         JOIN training_load_calculation c
           ON c.training_load_calculation_id = t.calculation_id
         JOIN event_activity a ON a.event_activity_id = t.activity_id
-        WHERE c.athlete_id = ${athleteId} AND c.type = 'TRIMP' ${sportFilter}`,
+        WHERE c.athlete_id = ${athleteId} AND c.type::text = ${calculationType} ${sportFilter}`,
     ]);
 
-    const trimp = new Map<string, number>();
+    const loadByDate = new Map<string, number>();
     const sessionRpe = new Map<string, number>();
     for (const { date, type, value } of loads) {
-      (type === 'TRIMP' ? trimp : sessionRpe).set(date, value);
+      if (type === calculationType) loadByDate.set(date, value);
+      else if (type === TRAINING_LOAD_CALCULATION_TYPE.FOSTER_RPE)
+        sessionRpe.set(date, value);
     }
     const firstDay = first[0]?.first ?? null;
     const lastDay = toUtcDateKey(to);
     const fromDay = toUtcDateKey(from);
     const today = toUtcDateKey(now);
-    const projection =
-      !allSports || lastDay < today
-        ? []
-        : await this.trainingLoad.getDailyForm(
-            user,
-            new Date(`${today}T00:00:00Z`),
-            addUtcDays(new Date(`${today}T00:00:00Z`), PROJECTION_DAYS),
-            athleteId,
-            false,
-          );
+    // Only TRIMP has planned-session estimates to carry the curve past today
+    const projectsToday =
+      calculationType === TRAINING_LOAD_CALCULATION_TYPE.TRIMP &&
+      allSports &&
+      lastDay >= today;
+    const projection = projectsToday
+      ? await this.trainingLoad.getDailyForm(
+          user,
+          new Date(`${today}T00:00:00Z`),
+          addUtcDays(new Date(`${today}T00:00:00Z`), PROJECTION_DAYS),
+          athleteId,
+          false,
+        )
+      : [];
 
     const round = (value: number) => Math.round(value * 10) / 10;
     const days: StatisticsLoadDto['points'] = [];
@@ -750,7 +766,7 @@ export class StatisticsService {
         date = addUtcDays(date, 1)
       ) {
         const key = toUtcDateKey(date);
-        const load = trimp.get(key) ?? 0;
+        const load = loadByDate.get(key) ?? 0;
         fitness = advanceFitness(fitness, load);
         if (key >= fromDay) {
           days.push({
@@ -764,7 +780,7 @@ export class StatisticsService {
           });
         }
       }
-      if (lastDay >= today && allSports) {
+      if (projectsToday) {
         for (const day of projection) {
           days.push({
             date: day.date,
@@ -777,7 +793,7 @@ export class StatisticsService {
           });
         }
       } else if (lastDay >= today) {
-        const load = trimp.get(today) ?? 0;
+        const load = loadByDate.get(today) ?? 0;
         fitness = advanceFitness(fitness, load);
         days.push({
           date: today,

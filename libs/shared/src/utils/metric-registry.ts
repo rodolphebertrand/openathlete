@@ -49,6 +49,16 @@ export const METRIC_REGISTRY = {
       },
     ],
   },
+  powerTss: {
+    verdict: 'validated',
+    formula: 'h × (NP/FTP)² × 100',
+    sources: [
+      {
+        label: 'TrainingPeaks — TSS',
+        url: 'https://help.trainingpeaks.com/hc/en-us/articles/204071944-Training-Stress-Scores-TSS-Explained',
+      },
+    ],
+  },
   ctl: {
     verdict: 'estimate',
     formula: 'CTL(d) = CTL(d-1) + (1 - e^(-1/42)) × (load - CTL(d-1))',

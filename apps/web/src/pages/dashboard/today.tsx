@@ -4,7 +4,6 @@ import {
   useGetUpcomingCompetitionsQuery,
 } from '@/api/event';
 import { useTrainingLoadMetrics } from '@/api/training-load';
-import { TrainingLoadCalculationType } from '@/api/training-load/training-load.api';
 import { useGetMeQuery } from '@/api/user';
 import {
   complianceDotClass,
@@ -29,6 +28,7 @@ import { SectionLabel } from '@/components/ui/section-label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { YearReviewButton } from '@/components/year-review/entry/year-review-button';
 import { useAppBar } from '@/hooks/use-app-bar';
+import { useLoadCalculationType } from '@/hooks/use-load-calculation-type';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useUnits } from '@/hooks/use-units';
 import { m } from '@/paraglide/messages';
@@ -183,8 +183,9 @@ function TodayScreen() {
     start,
     end,
   );
+  const [calculationType] = useLoadCalculationType();
   const { data: load } = useTrainingLoadMetrics(
-    TrainingLoadCalculationType.TRIMP,
+    calculationType,
     now,
     athleteId,
   );

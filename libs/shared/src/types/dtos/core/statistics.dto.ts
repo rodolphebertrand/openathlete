@@ -1,6 +1,6 @@
 import z from 'zod';
 
-import { SPORT_TYPE } from '../../misc';
+import { SPORT_TYPE, TRAINING_LOAD_CALCULATION_TYPE } from '../../misc';
 
 export type StatisticsGranularity = 'day' | 'week' | 'month';
 
@@ -78,6 +78,16 @@ export const getStatisticsSectionQuerySchema = statisticsPeriodSchema.refine(
 );
 export type GetStatisticsSectionQueryDto = z.infer<
   typeof getStatisticsSectionQuerySchema
+>;
+
+/** The load section reads one calculation type at a time: TRIMP unless asked */
+export const getStatisticsLoadQuerySchema = statisticsPeriodSchema
+  .extend({
+    calculationType: z.nativeEnum(TRAINING_LOAD_CALCULATION_TYPE).optional(),
+  })
+  .refine(orderedPeriod, orderedPeriodError);
+export type GetStatisticsLoadQueryDto = z.infer<
+  typeof getStatisticsLoadQuerySchema
 >;
 
 export const getStatisticsOverviewQuerySchema = statisticsPeriodSchema

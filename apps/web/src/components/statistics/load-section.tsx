@@ -1,4 +1,5 @@
 import { useStatisticsLongRunsQuery } from '@/api/statistics';
+import { useLoadCalculationType } from '@/hooks/use-load-calculation-type';
 import { useUnits } from '@/hooks/use-units';
 import { m } from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
@@ -10,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { SPORT_TYPE, SportGroup } from '@openathlete/shared';
 
 import { TrainingLoadChart } from '../training-load';
+import { LoadTypeToggle } from '../training-load/load-type-toggle';
 import { Card, CardContent } from '../ui/card';
 import { MetricInfo } from './metric-info';
 import { StatSection } from './stat-section';
@@ -76,8 +78,15 @@ function LongRuns({
 }
 
 export function LoadSection({ athleteId, period, compared, sport, group }: P) {
+  const [calculationType, setCalculationType] = useLoadCalculationType();
   return (
-    <StatSection id="load" title={m.statistics_section_load()}>
+    <StatSection
+      id="load"
+      title={m.statistics_section_load()}
+      actions={
+        <LoadTypeToggle value={calculationType} onChange={setCalculationType} />
+      }
+    >
       {(visible) => (
         <>
           <TrainingLoadChart
@@ -86,6 +95,7 @@ export function LoadSection({ athleteId, period, compared, sport, group }: P) {
             compared={compared}
             sport={sport}
             group={group}
+            calculationType={calculationType}
             enabled={visible}
           />
           {isRunning(sport) && period && (
