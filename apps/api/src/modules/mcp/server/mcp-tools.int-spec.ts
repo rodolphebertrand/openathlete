@@ -81,6 +81,7 @@ describe('MCP tools (PostgreSQL)', () => {
       {} as never,
     );
     const bulk = new EventBulkService(prisma, abilities, events);
+    const metrics = new MetricService(prisma, abilities);
     factory = new McpServerFactory(
       prisma,
       abilities,
@@ -89,9 +90,9 @@ describe('MCP tools (PostgreSQL)', () => {
       new EventBatchService(prisma, abilities, events, bulk),
       new EventSeriesService(prisma, abilities, events, bulk),
       new CycleService(prisma, abilities),
-      new MetricService(prisma, abilities),
+      metrics,
       new TrainingLoadService(prisma, abilities),
-      new TrainingZoneService(prisma, abilities),
+      new TrainingZoneService(prisma, abilities, metrics),
       new RecordService(prisma, abilities),
       new StatisticsService(
         prisma,
@@ -183,6 +184,7 @@ describe('MCP tools (PostgreSQL)', () => {
           'update_period',
           'delete_period',
           'log_metrics',
+          'set_ftp',
           'update_training_zone',
         ].includes(tool.name),
       );
@@ -1379,6 +1381,146 @@ describe('MCP tools (PostgreSQL)', () => {
         }),
       ),
     ).toContain('in the future');
+  });
+
+  /** Five power zones for the athlete, with obviously wrong bounds */
+  async function seedPowerZones(
+    ids: number[],
+    sports: ('CYCLING' | 'RUNNING')[],
+  ) {
+    for (const [i, trainingZoneId] of ids.entries()) {
+      await prisma.trainingZone.create({
+        data: {
+          trainingZoneId,
+          name: `Zone ${trainingZoneId}`,
+          description: '',
+          index: i,
+          type: 'POWER',
+          color: '#000',
+          athleteId: DELETED_ATHLETE_ID,
+          values: {
+            create: [{ min: 0, max: 1000 + trainingZoneId, sports }],
+          },
+        },
+      });
+    }
+  }
+
+  it('sets an FTP and rescales the power zones in one go', async () => {
+    // The canonical five zones, each carrying a bike value and a run value
+    await seedPowerZones([2210, 2211, 2212, 2213, 2214], ['CYCLING']);
+    for (const trainingZoneId of [2210, 2211, 2212, 2213, 2214]) {
+      await prisma.trainingZoneValue.create({
+        data: {
+          trainingZoneId,
+          min: 0,
+          max: 500 + trainingZoneId,
+          sports: ['RUNNING'],
+        },
+      });
+    }
+    await prisma.athleteMetric.create({
+      data: {
+        athleteId: DELETED_ATHLETE_ID,
+        type: 'FTP_CYCLING',
+        date: new Date('2026-06-01T00:00:00Z'),
+        value: 240,
+      },
+    });
+    const { call } = await connect(athlete);
+    const result = data<{
+      applied: boolean;
+      previousFtp: number | null;
+      zones: { zoneId: number; name: string; min: number; max: number }[];
+    }>(await call('set_ftp', { value: 252, notes: '20-min test' }));
+    expect(result.applied).toBe(true);
+    expect(result.previousFtp).toBe(240);
+    // The canonical five zones at 252 W
+    expect(result.zones).toEqual([
+      { zoneId: 2210, name: 'Zone 2210', min: 0, max: 138 },
+      { zoneId: 2211, name: 'Zone 2211', min: 139, max: 188 },
+      { zoneId: 2212, name: 'Zone 2212', min: 189, max: 226 },
+      { zoneId: 2213, name: 'Zone 2213', min: 227, max: 264 },
+      { zoneId: 2214, name: 'Zone 2214', min: 265, max: 378 },
+    ]);
+    // The metric is logged, with its notes as the audit trail
+    const metric = await prisma.athleteMetric.findFirst({
+      where: { athleteId: DELETED_ATHLETE_ID, type: 'FTP_CYCLING' },
+      orderBy: { date: 'desc' },
+    });
+    expect(metric).toMatchObject({ value: 252, notes: '20-min test' });
+    // The run values of the same zones, and the heart-rate zones, are
+    // untouched
+    const runValues = await prisma.trainingZoneValue.findMany({
+      where: {
+        trainingZoneId: { in: [2210, 2211, 2212, 2213, 2214] },
+        sports: { has: 'RUNNING' },
+      },
+      orderBy: { trainingZoneValueId: 'asc' },
+    });
+    expect(runValues.map((value) => value.max)).toEqual([
+      500 + 2210,
+      500 + 2211,
+      500 + 2212,
+      500 + 2213,
+      500 + 2214,
+    ]);
+    const hr = await prisma.trainingZoneValue.findFirst({
+      where: { trainingZoneId: 2201 },
+    });
+    expect(hr).toMatchObject({ min: 100, max: 130 });
+  });
+
+  it('proposes the modelled FTP without writing anything', async () => {
+    // A 20-minute effort from three weeks ago: 275 W × 0.95. Event 3003 has
+    // no activity yet, and an event carries at most one
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO event_activity (event_activity_id, event_id, equipment_id, distance, elevation_gain, external_id, average_speed, max_speed, moving_time, sport) VALUES (3502, 3003, 2101, 10000, 0, 'garmin-2', 5, 8, 1200, 'CYCLING')`,
+    );
+    const effortDate = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000);
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO record (distance, duration, date, athlete_id, event_activity_id, type, value, updated_at) VALUES (NULL, 1200, $1, 2001, 3502, 'POWER', 275, now())`,
+      effortDate,
+    );
+    const { call } = await connect(athlete);
+    const result = data<{
+      applied: boolean;
+      previousFtp: number | null;
+      modeled: {
+        value: number;
+        duration: number;
+        factor: number;
+      } | null;
+    }>(await call('set_ftp', {}));
+    expect(result.applied).toBe(false);
+    expect(result.previousFtp).toBeNull();
+    expect(result.modeled).toMatchObject({
+      value: 261,
+      duration: 1200,
+      factor: 0.95,
+    });
+    // Nothing written
+    expect(
+      await prisma.athleteMetric.count({
+        where: { athleteId: DELETED_ATHLETE_ID, type: 'FTP_CYCLING' },
+      }),
+    ).toBe(0);
+  });
+
+  it('refuses when the power zones are not the canonical five', async () => {
+    await seedPowerZones([2210, 2211, 2212, 2213], ['CYCLING']);
+    const { call } = await connect(athlete);
+    expect(errorOf(await call('set_ftp', { value: 252 }))).toContain(
+      'five-zone model',
+    );
+  });
+
+  it('refuses an FTP for a sport without power zones', async () => {
+    await seedPowerZones([2210, 2211, 2212, 2213, 2214], ['CYCLING']);
+    const { call } = await connect(athlete);
+    expect(
+      errorOf(await call('set_ftp', { value: 252, sport: 'running' })),
+    ).toContain('none for running');
   });
 
   it("reads the questionnaires' answers its user may read", async () => {

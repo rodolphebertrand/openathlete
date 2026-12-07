@@ -21,6 +21,34 @@ function setup() {
     },
   };
   const createMetric = jest.fn(async (_user, entry) => entry);
+  const setFtp = jest.fn(
+    async (_user: unknown, _athleteId: unknown, opts: { value: number }) => ({
+      previousFtp: 250,
+      zones: [
+        {
+          trainingZoneId: 11,
+          name: 'Zone 1',
+          min: 0,
+          max: Math.round(opts.value * 0.55) - 1,
+        },
+      ],
+    }),
+  );
+  const getModeledMetrics = jest.fn(async () => ({
+    from: new Date('2025-10-04T00:00:00Z'),
+    days: 90,
+    ftpCycling: {
+      value: 261,
+      duration: 1200,
+      power: 275,
+      factor: 0.95,
+      date: new Date('2026-01-01T00:00:00Z'),
+      eventId: null,
+      activityName: 'Morning ride',
+    },
+    ftpRunning: null,
+  }));
+  const athleteMetricFindFirst = jest.fn(async () => ({ value: 252 }));
   const ctx = {
     user: { userId: 7 },
     athlete: jest
@@ -30,15 +58,26 @@ function setup() {
   registerAthleteWriteTools(
     server as never,
     ctx as never,
-    { metrics: { createMetric } } as never,
+    {
+      metrics: { createMetric },
+      zones: { setFtp },
+      records: { getModeledMetrics },
+      prisma: { athleteMetric: { findFirst: athleteMetricFindFirst } },
+    } as never,
   );
   return {
     createMetric,
+    setFtp,
+    getModeledMetrics,
     call: (type: string, value: number, date = '2026-01-01') => {
       const args = tools.log_metrics.schema.parse({
         entries: [{ type, value, date }],
       });
       return tools.log_metrics.handler(args);
+    },
+    callSetFtp: (args: Record<string, unknown>) => {
+      const parsed = tools.set_ftp.schema.parse(args);
+      return tools.set_ftp.handler(parsed);
     },
   };
 }
@@ -98,4 +137,94 @@ describe('MCP metric values', () => {
     expect((await s.call('DAILY_STEPS', 0, '2999-01-01')).isError).toBe(true);
     expect(s.createMetric).not.toHaveBeenCalled();
   });
+});
+
+describe('MCP set_ftp', () => {
+  it('proposes the modelled FTP without writing anything', async () => {
+    const s = setup();
+    const result = await s.callSetFtp({});
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      applied: false,
+      sport: 'cycling',
+      ftp: null,
+      previousFtp: 252,
+      modeled: {
+        value: 261,
+        duration: 1200,
+        power: 275,
+        factor: 0.95,
+        activityName: 'Morning ride',
+      },
+    });
+    expect(s.setFtp).not.toHaveBeenCalled();
+    expect(s.createMetric).not.toHaveBeenCalled();
+  });
+
+  it('proposes the running FTP when asked', async () => {
+    const s = setup();
+    const result = await s.callSetFtp({ sport: 'running' });
+    expect(result.structuredContent).toMatchObject({
+      applied: false,
+      sport: 'running',
+      modeled: null,
+    });
+    expect(s.setFtp).not.toHaveBeenCalled();
+  });
+
+  it('applies the FTP and returns the rescaled zones', async () => {
+    const s = setup();
+    const result = await s.callSetFtp({ value: 270, notes: '20-min test' });
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({
+      applied: true,
+      sport: 'cycling',
+      ftp: 270,
+      previousFtp: 250,
+      modeled: null,
+    });
+    expect(s.setFtp).toHaveBeenCalledWith(
+      { userId: 7 },
+      42,
+      expect.objectContaining({
+        value: 270,
+        sport: 'cycling',
+        notes: '20-min test',
+        // Metrics are stored by date, without a time
+        date: new Date('2026-01-02T00:00:00Z'),
+      }),
+    );
+    const zones = result.structuredContent?.zones;
+    expect(zones).toEqual([{ zoneId: 11, name: 'Zone 1', min: 0, max: 148 }]);
+  });
+
+  it('passes the sport through to the service', async () => {
+    const s = setup();
+    const result = await s.callSetFtp({ value: 150, sport: 'running' });
+    expect(result.structuredContent).toMatchObject({
+      applied: true,
+      sport: 'running',
+    });
+    expect(s.setFtp).toHaveBeenCalledWith(
+      { userId: 7 },
+      42,
+      expect.objectContaining({ sport: 'running' }),
+    );
+  });
+
+  it('refuses a future date before writing', async () => {
+    const s = setup();
+    const result = await s.callSetFtp({ value: 270, date: '2999-01-01' });
+    expect(result.isError).toBe(true);
+    expect(s.setFtp).not.toHaveBeenCalled();
+  });
+
+  it.each([0, -250, 1001])(
+    'refuses the value %s at the schema boundary',
+    (value) => {
+      const s = setup();
+      expect(() => s.callSetFtp({ value })).toThrow();
+      expect(s.setFtp).not.toHaveBeenCalled();
+    },
+  );
 });
