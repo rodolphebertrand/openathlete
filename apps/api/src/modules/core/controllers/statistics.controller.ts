@@ -14,11 +14,13 @@ import { SportType } from '@openathlete/database';
 import {
   Feature,
   GetStatisticsFiltersQueryDto,
+  GetStatisticsLoadQueryDto,
   GetStatisticsOverviewQueryDto,
   GetStatisticsSectionQueryDto,
   GetStatisticsTrendsQueryDto,
   LabResponse,
   getStatisticsFiltersQuerySchema,
+  getStatisticsLoadQuerySchema,
   getStatisticsOverviewQuerySchema,
   getStatisticsSectionQuerySchema,
   getStatisticsTrendsQuerySchema,
@@ -406,7 +408,7 @@ export class StatisticsController {
   @ApiOperation({
     summary: 'Load and form of a period',
     description:
-      'TRIMP load, session RPE, fitness (CTL), fatigue (ATL) and form (TSB), by day, or by week on periods over 400 days, of one sport or all of them. Without a sport, a period reaching today goes on six weeks over the planned sessions.',
+      'Load of one calculation type (TRIMP unless asked), session RPE, fitness (CTL), fatigue (ATL) and form (TSB), by day, or by week on periods over 400 days, of one sport or all of them. Without a sport, a TRIMP period reaching today goes on six weeks over the planned sessions.',
   })
   @ApiQuery({ name: 'athleteId', type: Number })
   @ApiQuery({ name: 'from', type: String, format: 'date-time' })
@@ -417,13 +419,18 @@ export class StatisticsController {
     enum: ['RUNNING', 'CYCLING', 'SKIING'],
     required: false,
   })
+  @ApiQuery({
+    name: 'calculationType',
+    enum: ['FOSTER_RPE', 'TRIMP', 'POWER_TSS'],
+    required: false,
+  })
   @ApiResponse({ status: 400, description: 'Invalid period' })
   @ApiResponse({ status: 403, description: 'Not allowed to read the athlete' })
   @ApiResponse({ status: 404, description: 'Athlete not found' })
   getLoad(
     @JwtUser() user: AuthUser,
-    @Query(new ZodValidationPipe(getStatisticsSectionQuerySchema))
-    query: GetStatisticsSectionQueryDto,
+    @Query(new ZodValidationPipe(getStatisticsLoadQuerySchema))
+    query: GetStatisticsLoadQueryDto,
   ) {
     return this.statisticsService.getLoad(user, query);
   }

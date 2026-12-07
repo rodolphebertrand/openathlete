@@ -17,6 +17,7 @@ import {
   StatisticsTerrainDto,
   StatisticsTrendsDto,
   StatisticsVolumeDto,
+  TRAINING_LOAD_CALCULATION_TYPE,
   statisticsFiltersSchema,
 } from '@openathlete/shared';
 
@@ -126,7 +127,9 @@ export class StatisticsAPI {
   }
 
   static async getLoad(
-    params: StatisticsSectionParams,
+    params: StatisticsSectionParams & {
+      calculationType?: TRAINING_LOAD_CALCULATION_TYPE;
+    },
   ): Promise<StatisticsLoadDto> {
     const res = await client.get(routes.statistics.load, { params });
     return res.data;

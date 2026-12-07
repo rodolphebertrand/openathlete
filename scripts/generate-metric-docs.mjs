@@ -13,6 +13,7 @@ const messages = JSON.parse(readFileSync("apps/web/messages/en.json", "utf8"));
 const COPY = {
   sessionRpe: ["metric_srpe_name", "srpe"],
   trimp: ["metric_trimp_name", "trimp"],
+  powerTss: ["metric_powertss_name", "powertss"],
   ctl: ["fitness_ctl", "ctl"],
   atl: ["fatigue_atl", "atl"],
   tsb: ["tsb_balance", "tsb"],

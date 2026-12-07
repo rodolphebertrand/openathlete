@@ -11,11 +11,13 @@ import {
   formatMetricValue,
   hasOwnUnit,
 } from '@/components/metrics/metric-stats';
+import { LoadTypeToggle } from '@/components/training-load/load-type-toggle';
 import { Card, CardContent } from '@/components/ui/card';
 import { InsightBanner } from '@/components/ui/insight-banner';
 import { MetricTile } from '@/components/ui/metric-tile';
 import { SectionLabel } from '@/components/ui/section-label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useLoadCalculationType } from '@/hooks/use-load-calculation-type';
 import { useUnits } from '@/hooks/use-units';
 import { m } from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
@@ -77,9 +79,10 @@ export function AthleteDashboardHeader({
     const now = new Date();
     return now;
   }, []);
-  // Get training load metrics
+  // Get training load metrics, in the scale the athlete picked
+  const [calculationType, setCalculationType] = useLoadCalculationType();
   const { data: trainingLoadMetrics, isLoading: isLoadingTrainingLoad } =
-    useTrainingLoadMetrics(TrainingLoadCalculationType.TRIMP, today, athleteId);
+    useTrainingLoadMetrics(calculationType, today, athleteId);
 
   // The athlete's own last twelve months, to read the CTL against. Whole
   // days, so the query key is the same on every remount and gets cached
@@ -241,7 +244,13 @@ export function AthleteDashboardHeader({
 
             {/* Fitness Status (CTL/ATL/TSB) */}
             <div className="space-y-1.5">
-              <SectionLabel>{m.training_load()}</SectionLabel>
+              <div className="flex items-center justify-between gap-2">
+                <SectionLabel>{m.training_load()}</SectionLabel>
+                <LoadTypeToggle
+                  value={calculationType}
+                  onChange={setCalculationType}
+                />
+              </div>
               {isLoadingTrainingLoad ? (
                 <div className="grid grid-cols-3 gap-2">
                   {Array.from({ length: 3 }).map((_, i) => (

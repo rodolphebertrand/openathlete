@@ -25,7 +25,11 @@ import {
   YAxis,
 } from 'recharts';
 
-import { SPORT_TYPE, SportGroup } from '@openathlete/shared';
+import {
+  SPORT_TYPE,
+  SportGroup,
+  TRAINING_LOAD_CALCULATION_TYPE,
+} from '@openathlete/shared';
 
 import { ExportButton } from '../statistics/export-button';
 import { MetricInfo } from '../statistics/metric-info';
@@ -37,6 +41,8 @@ interface TrainingLoadChartProps {
   compared: Period | null;
   sport: SPORT_TYPE | null;
   group: SportGroup | null;
+  /** The scale the load series speak in */
+  calculationType: TRAINING_LOAD_CALCULATION_TYPE;
   /** Off until the chart comes near the screen */
   enabled: boolean;
 }
@@ -95,12 +101,20 @@ function Legend({
   );
 }
 
+/** The scale a legend entry explains: the load one follows the toggle */
+function loadMetricFor(calculationType: TRAINING_LOAD_CALCULATION_TYPE) {
+  return calculationType === TRAINING_LOAD_CALCULATION_TYPE.POWER_TSS
+    ? 'powerTss'
+    : 'trimp';
+}
+
 export function TrainingLoadChart({
   athleteId,
   period,
   compared,
   sport,
   group,
+  calculationType,
   enabled,
 }: TrainingLoadChartProps) {
   const dateFnsLocale = getDateFnsLocale(getLocale());
@@ -111,6 +125,7 @@ export function TrainingLoadChart({
       to: period?.end ?? new Date(0),
       sport: sport ?? undefined,
       group: group ?? undefined,
+      calculationType,
     },
     enabled && !!period,
   );
@@ -121,6 +136,7 @@ export function TrainingLoadChart({
       to: compared?.end ?? new Date(0),
       sport: sport ?? undefined,
       group: group ?? undefined,
+      calculationType,
     },
     enabled && !!compared,
   );
@@ -221,7 +237,9 @@ export function TrainingLoadChart({
               )}
             {chartData.every((point) => point.load === 0) && (
               <p className="text-sm text-muted-foreground">
-                {m.statistics_load_empty()}
+                {calculationType === TRAINING_LOAD_CALCULATION_TYPE.POWER_TSS
+                  ? m.statistics_load_empty_power()
+                  : m.statistics_load_empty()}
               </p>
             )}
             <div className="space-y-3" data-training-load-chart>
@@ -231,7 +249,13 @@ export function TrainingLoadChart({
                   color: COLORS[key],
                   label: labels[key],
                   value: latest?.[key],
-                  info: <MetricInfo metric={key === 'load' ? 'trimp' : key} />,
+                  info: (
+                    <MetricInfo
+                      metric={
+                        key === 'load' ? loadMetricFor(calculationType) : key
+                      }
+                    />
+                  ),
                 }))}
               />
               <ChartContainer config={config} className="h-[320px] w-full">
