@@ -64,6 +64,37 @@ const metricsOutput = z.object({
   ),
 });
 
+const setFtpOutput = z.object({
+  applied: z.boolean(),
+  sport: z.enum(['cycling', 'running']),
+  /** The FTP applied, in W; null when only proposed */
+  ftp: z.number().nullable(),
+  /** The FTP logged before this one, if there was one */
+  previousFtp: z.number().nullable(),
+  /** The FTP modelled from recent best efforts, in propose mode */
+  modeled: z
+    .object({
+      value: z.number(),
+      duration: z.number(),
+      power: z.number(),
+      factor: z.number(),
+      date: z.string(),
+      activityName: z.string().nullable(),
+    })
+    .nullable(),
+  zones: z
+    .array(
+      z.object({
+        zoneId: z.number(),
+        name: z.string(),
+        min: z.number(),
+        max: z.number(),
+      }),
+    )
+    .optional()
+    .describe('The power zones as rescaled, when applied'),
+});
+
 const zoneOutput = z.object({
   zoneId: z.number(),
   type: z.string(),
@@ -344,6 +375,105 @@ export const registerAthleteWriteTools: ToolRegistrar = (server, ctx, deps) => {
           });
         }
         return { saved };
+      }),
+  );
+
+  registerTool(
+    server,
+    'set_ftp',
+    {
+      title: 'Set an FTP',
+      description:
+        "Sets an athlete's functional threshold power and rebuilds their power zones around it, in one go: the FTP is logged with its date and notes as the audit trail, and every power zone of that sport is rescaled to the canonical five-zone model at the new FTP. Omit value to be shown the FTP modelled from the best 20-minute and hour efforts of the last 90 days, then call again with that value. Expects exactly five power zones; a custom model is changed zone by zone with update_training_zone.",
+      inputSchema: {
+        athleteId: athleteIdInput,
+        sport: z
+          .enum(['cycling', 'running'])
+          .optional()
+          .describe(
+            'Sport the FTP belongs to: its metric, and the power zones rescaled. Default: cycling',
+          ),
+        value: z
+          .number()
+          .positive()
+          .max(1000)
+          .optional()
+          .describe('The new FTP in watts. Omit to be shown the modelled FTP'),
+        date: localDate()
+          .optional()
+          .describe('Day the FTP was set, YYYY-MM-DD. Default: today'),
+        notes: z
+          .string()
+          .max(500)
+          .optional()
+          .describe(
+            'What the FTP comes from, kept on the metric: e.g. "20-min test after the SRC"',
+          ),
+      },
+      outputSchema: setFtpOutput,
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    ({ athleteId, sport, value, date, notes }) =>
+      run(setFtpOutput, async () => {
+        const scope = await ctx.athlete(athleteId);
+        const which = sport ?? 'cycling';
+        if (value === undefined) {
+          const metricType =
+            which === 'running'
+              ? MetricType.FTP_RUNNING
+              : MetricType.FTP_CYCLING;
+          const previous = await prisma.athleteMetric.findFirst({
+            where: { athleteId: scope.athleteId, type: metricType },
+            orderBy: { date: 'desc' },
+            select: { value: true },
+          });
+          const modeled = await deps.records.getModeledMetrics(
+            ctx.user,
+            scope.athleteId,
+          );
+          const pick =
+            which === 'running' ? modeled.ftpRunning : modeled.ftpCycling;
+          return {
+            applied: false,
+            sport: which,
+            ftp: null,
+            previousFtp: previous?.value ?? null,
+            modeled: pick
+              ? {
+                  value: pick.value,
+                  duration: pick.duration,
+                  power: pick.power,
+                  factor: pick.factor,
+                  date: zonedClock(pick.date, scope.timeZone).date,
+                  activityName: pick.activityName,
+                }
+              : null,
+          };
+        }
+        const day = date ?? scope.today;
+        if (day > scope.today) {
+          throw new ToolError(`${which} FTP: ${day} is in the future.`);
+        }
+        const result = await deps.zones.setFtp(ctx.user, scope.athleteId, {
+          value,
+          sport: which,
+          // Metrics are stored by date, without a time
+          date: new Date(`${day}T00:00:00Z`),
+          ...(notes && { notes }),
+        });
+        return {
+          applied: true,
+          sport: which,
+          ftp: value,
+          previousFtp: result.previousFtp,
+          modeled: null,
+          zones: result.zones.map((zone) => ({
+            zoneId: zone.trainingZoneId,
+            name: zone.name,
+            min: zone.min,
+            max: zone.max,
+          })),
+        };
       }),
   );
 
