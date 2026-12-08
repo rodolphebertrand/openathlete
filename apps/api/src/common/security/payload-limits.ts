@@ -12,6 +12,15 @@ export const GARMIN_WEBHOOK_BODY_LIMIT = '10mb';
 const GARMIN_WEBHOOK_BODY_BYTES = 10 * 1024 * 1024;
 
 /**
+ * The MCP endpoint carries tool-call payloads; activity files ride them
+ * base64-encoded (about a third more), so it gets the same route-scoped
+ * room. 10 MB of body covers a 7.5 MB file plus the JSON-RPC envelope;
+ * the business cap of an imported file stays at MAX_ACTIVITY_FILE_BYTES.
+ */
+export const MCP_PATH = '/mcp';
+export const MCP_BODY_LIMIT = '10mb';
+
+/**
  * Activity details, which the review requires accepting up to 100 MB. The
  * app drops them (the activity file brings the same stream): a body past
  * the JSON limit is read to its end and answered 200, without being kept.

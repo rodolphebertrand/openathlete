@@ -1,9 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
+import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import {
+  ApiEnvSchemaType,
   EXERCISE_SIDE,
   McpScope,
   WORKOUT_DURATION_TYPE,
@@ -27,6 +29,7 @@ import { EventBatchService } from 'src/modules/core/services/event-batch.service
 import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
 import { EventService } from 'src/modules/core/services/event.service';
+import { ManualFitImportService } from 'src/modules/core/services/manual-fit-import.service';
 import { MetricService } from 'src/modules/core/services/metric.service';
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
@@ -56,10 +59,33 @@ type ToolResult = {
   structuredContent?: Record<string, unknown>;
 };
 
+/** A recorded activity: an ACTIVITY event with its one activity row */
+function activityData(name: string, externalId: string) {
+  return {
+    athleteId: DELETED_ATHLETE_ID,
+    name,
+    startDate: new Date('2026-12-01T07:00:00.000Z'),
+    endDate: new Date('2026-12-01T08:00:00.000Z'),
+    type: 'ACTIVITY' as const,
+    activity: {
+      create: {
+        sport: 'CYCLING' as const,
+        distance: 30_000,
+        elevationGain: 250,
+        movingTime: 3600,
+        averageSpeed: 8.3,
+        maxSpeed: 12.5,
+        externalId,
+      },
+    },
+  };
+}
+
 describe('MCP tools (PostgreSQL)', () => {
   let prisma: PrismaService;
   let factory: McpServerFactory;
   let events: EventService;
+  let fitImport: jest.Mock;
   const athlete = {
     userId: DELETED_USER_ID,
     email: 'athlete@example.com',
@@ -82,6 +108,18 @@ describe('MCP tools (PostgreSQL)', () => {
     );
     const bulk = new EventBulkService(prisma, abilities, events);
     const metrics = new MetricService(prisma, abilities);
+    // FIT parsing itself is covered by the service's own spec (the ESM
+    // fitsdk stays mocked here): what this proves is the tool's wiring
+    fitImport = jest.fn(
+      async (_user: AuthUser, _file: unknown, name: string) => ({
+        eventId: 9001,
+        name,
+        startDate: new Date('2026-12-01T07:00:00.000Z'),
+        alreadyImported: false,
+        processingQueued: true,
+        warnings: [],
+      }),
+    );
     factory = new McpServerFactory(
       prisma,
       abilities,
@@ -100,6 +138,10 @@ describe('MCP tools (PostgreSQL)', () => {
         new TrainingLoadService(prisma, abilities),
       ),
       new CustomExerciseService(prisma),
+      { import: fitImport } as unknown as ManualFitImportService,
+      new ConfigService({
+        JWT_SECRET_KEY: 'in...32ch',
+      }) as unknown as ConfigService<ApiEnvSchemaType, true>,
     );
   });
 
@@ -165,7 +207,9 @@ describe('MCP tools (PostgreSQL)', () => {
       expect.arrayContaining([
         'plan_sessions',
         'delete_sessions',
+        'delete_activity',
         'create_period',
+        'import_fit',
       ]),
     );
     // Every tool documents its output and how it behaves
@@ -180,17 +224,158 @@ describe('MCP tools (PostgreSQL)', () => {
           'copy_sessions_to_athletes',
           'repeat_session',
           'delete_sessions',
+          'delete_activity',
           'create_period',
           'update_period',
           'delete_period',
           'log_metrics',
           'set_ftp',
+          'import_fit',
           'update_training_zone',
         ].includes(tool.name),
       );
       // ChatGPT's app review requires every tool to say whether it destroys data
       expect(typeof tool.annotations?.destructiveHint).toBe('boolean');
     }
+  });
+
+  it('deletes recorded activities only after a matching confirm token', async () => {
+    const { call } = await connect(athlete);
+    const event = await prisma.event.create({
+      data: activityData('Morning ride', 'mcp-int-spec-activity'),
+    });
+
+    // The preview names what would go, and deletes nothing
+    const preview = data<{
+      status: string;
+      activities: {
+        name: string;
+        sport: string;
+        distanceKm: number;
+        movingMinutes: number;
+      }[];
+      alsoDeleted: string[];
+      confirmToken: string;
+    }>(await call('delete_activity', { eventIds: [event.eventId] }));
+    expect(preview.status).toBe('preview');
+    expect(preview.activities[0]).toMatchObject({
+      name: 'Morning ride',
+      sport: 'CYCLING',
+      distanceKm: 30,
+      movingMinutes: 60,
+    });
+    expect(preview.alsoDeleted).toContain('its records');
+    expect(
+      await prisma.event.findUnique({ where: { eventId: event.eventId } }),
+    ).not.toBeNull();
+
+    // The token, with the same ids, deletes the activity
+    const deleted = data<{ status: string; deleted: number }>(
+      await call('delete_activity', {
+        eventIds: [event.eventId],
+        confirmToken: preview.confirmToken,
+      }),
+    );
+    expect(deleted).toEqual({ status: 'deleted', deleted: 1 });
+    expect(
+      await prisma.event.findUnique({ where: { eventId: event.eventId } }),
+    ).toBeNull();
+  });
+
+  it('refuses a confirm token used with different ids', async () => {
+    const { call } = await connect(athlete);
+    const first = await prisma.event.create({
+      data: activityData('Ride A', 'mcp-int-spec-a'),
+    });
+    const second = await prisma.event.create({
+      data: activityData('Ride B', 'mcp-int-spec-b'),
+    });
+
+    const preview = data<{ confirmToken: string }>(
+      await call('delete_activity', { eventIds: [first.eventId] }),
+    );
+    expect(
+      errorOf(
+        await call('delete_activity', {
+          eventIds: [first.eventId, second.eventId],
+          confirmToken: preview.confirmToken,
+        }),
+      ),
+    ).toMatch(/Confirmation token/);
+    expect(
+      await prisma.event.count({
+        where: { eventId: { in: [first.eventId, second.eventId] } },
+      }),
+    ).toBe(2);
+  });
+
+  it('refuses planned sessions and points at delete_sessions', async () => {
+    const { call } = await connect(athlete);
+    const session = await prisma.event.create({
+      data: {
+        athleteId: DELETED_ATHLETE_ID,
+        name: 'Intervals',
+        startDate: new Date('2026-12-03T17:00:00.000Z'),
+        endDate: new Date('2026-12-03T18:00:00.000Z'),
+        type: 'TRAINING',
+      },
+    });
+    expect(
+      errorOf(await call('delete_activity', { eventIds: [session.eventId] })),
+    ).toMatch(/delete_sessions/);
+  });
+
+  it('imports a base64 FIT file into the caller calendar', async () => {
+    const { call } = await connect(athlete);
+    const result = data<{
+      eventId: number;
+      name: string;
+      alreadyImported: boolean;
+      processingQueued: boolean;
+    }>(
+      await call('import_fit', {
+        file: Buffer.from('fixture fit bytes').toString('base64'),
+        name: 'Test ride',
+      }),
+    );
+    expect(result).toMatchObject({
+      eventId: 9001,
+      name: 'Test ride',
+      alreadyImported: false,
+      processingQueued: true,
+    });
+    expect(fitImport).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: DELETED_USER_ID }),
+      expect.objectContaining({
+        originalname: 'Test ride.fit',
+        buffer: Buffer.from('fixture fit bytes'),
+      }),
+      'Test ride',
+    );
+  });
+
+  it('derives the activity name and file name when they are missing', async () => {
+    const { call } = await connect(athlete);
+    await call('import_fit', {
+      file: Buffer.from('fixture').toString('base64'),
+      filename: 'holiday-ride',
+    });
+    expect(fitImport).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ originalname: 'holiday-ride.fit' }),
+      'holiday-ride',
+    );
+  });
+
+  it('refuses empty and oversized imports', async () => {
+    const { call } = await connect(athlete);
+    expect(errorOf(await call('import_fit', { file: '   ' }))).toMatch(/empty/);
+    const oversized = Buffer.alloc(20 * 1024 * 1024 + 1, 'x').toString(
+      'base64',
+    );
+    expect(errorOf(await call('import_fit', { file: oversized }))).toMatch(
+      /MB limit/,
+    );
   });
 
   it('plans sessions at local times, with their structured workouts', async () => {

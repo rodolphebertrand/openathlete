@@ -12,6 +12,8 @@ import {
   GARMIN_WEBHOOK_BODY_LIMIT,
   GARMIN_WEBHOOK_PATH,
   JSON_BODY_LIMIT,
+  MCP_BODY_LIMIT,
+  MCP_PATH,
   drainGarminActivityDetails,
   rejectOversizedArrays,
 } from './common/security/payload-limits';
@@ -37,10 +39,11 @@ async function bootstrap() {
     }),
   );
 
-  // Garmin notifications get their larger limit first; the global parser
-  // then skips the body it already read
+  // Garmin notifications and MCP tool calls get their larger limits first;
+  // the global parser then skips the body it already read
   app.use(drainGarminActivityDetails);
   app.use(GARMIN_WEBHOOK_PATH, json({ limit: GARMIN_WEBHOOK_BODY_LIMIT }));
+  app.use(MCP_PATH, json({ limit: MCP_BODY_LIMIT }));
   app.useBodyParser('json', { limit: JSON_BODY_LIMIT });
   app.use(rejectOversizedArrays);
 

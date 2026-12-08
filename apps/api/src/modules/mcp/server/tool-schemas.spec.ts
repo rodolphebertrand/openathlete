@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import type { ToolContext } from './context';
+import { registerActivityWriteTools } from './tools/activity-write.tools';
 import { registerAthleteWriteTools } from './tools/athlete-write.tools';
 import { registerAthleteTools } from './tools/athlete.tools';
 import { registerCalendarReadTools } from './tools/calendar-read.tools';
@@ -17,6 +18,7 @@ async function listTools() {
   const ctx = {} as ToolContext;
   const deps = {} as ToolDeps;
   for (const register of [
+    registerActivityWriteTools,
     registerAthleteTools,
     registerAthleteWriteTools,
     registerCalendarReadTools,

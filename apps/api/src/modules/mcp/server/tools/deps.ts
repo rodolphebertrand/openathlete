@@ -5,6 +5,10 @@ import type {
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
+import { ConfigService } from '@nestjs/config';
+
+import { ApiEnvSchemaType } from '@openathlete/shared';
+
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { CustomExerciseService } from 'src/modules/core/services/custom-exercise.service';
 import { CycleService } from 'src/modules/core/services/cycle.service';
@@ -12,6 +16,7 @@ import { EventBatchService } from 'src/modules/core/services/event-batch.service
 import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
 import { EventService } from 'src/modules/core/services/event.service';
+import { ManualFitImportService } from 'src/modules/core/services/manual-fit-import.service';
 import { MetricService } from 'src/modules/core/services/metric.service';
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
@@ -36,6 +41,8 @@ export type ToolDeps = {
   records: RecordService;
   statistics: StatisticsService;
   customExercises: CustomExerciseService;
+  fitImport: ManualFitImportService;
+  config: ConfigService<ApiEnvSchemaType, true>;
 };
 
 export type ToolRegistrar = (

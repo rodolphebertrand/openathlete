@@ -1,6 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import { ApiEnvSchemaType } from '@openathlete/shared';
 
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { CustomExerciseService } from 'src/modules/core/services/custom-exercise.service';
@@ -9,6 +12,7 @@ import { EventBatchService } from 'src/modules/core/services/event-batch.service
 import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
 import { EventService } from 'src/modules/core/services/event.service';
+import { ManualFitImportService } from 'src/modules/core/services/manual-fit-import.service';
 import { MetricService } from 'src/modules/core/services/metric.service';
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
@@ -19,6 +23,7 @@ import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 import { McpPrincipal } from '../auth/mcp-auth.service';
 import { ToolContext } from './context';
 import { SERVER_INSTRUCTIONS, registerPrompts } from './prompts';
+import { registerActivityWriteTools } from './tools/activity-write.tools';
 import { registerAthleteWriteTools } from './tools/athlete-write.tools';
 import { registerAthleteTools } from './tools/athlete.tools';
 import { registerCalendarReadTools } from './tools/calendar-read.tools';
@@ -51,6 +56,8 @@ export class McpServerFactory {
     records: RecordService,
     statistics: StatisticsService,
     customExercises: CustomExerciseService,
+    fitImport: ManualFitImportService,
+    config: ConfigService<ApiEnvSchemaType, true>,
   ) {
     this.deps = {
       prisma,
@@ -66,6 +73,8 @@ export class McpServerFactory {
       records,
       statistics,
       customExercises,
+      fitImport,
+      config,
     };
   }
 
@@ -91,6 +100,7 @@ export class McpServerFactory {
       registerExerciseTools(server, ctx, this.deps);
     }
     if (ctx.can('write')) {
+      registerActivityWriteTools(server, ctx, this.deps);
       registerCalendarWriteTools(server, ctx, this.deps);
       registerAthleteWriteTools(server, ctx, this.deps);
     }
