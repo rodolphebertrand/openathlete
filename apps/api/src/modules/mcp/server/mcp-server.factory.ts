@@ -5,6 +5,7 @@ import { Injectable } from '@nestjs/common';
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { CustomExerciseService } from 'src/modules/core/services/custom-exercise.service';
 import { CycleService } from 'src/modules/core/services/cycle.service';
+import { EquipmentService } from 'src/modules/core/services/equipment.service';
 import { EventBatchService } from 'src/modules/core/services/event-batch.service';
 import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
@@ -24,6 +25,7 @@ import { registerAthleteTools } from './tools/athlete.tools';
 import { registerCalendarReadTools } from './tools/calendar-read.tools';
 import { registerCalendarWriteTools } from './tools/calendar-write.tools';
 import { ToolDeps } from './tools/deps';
+import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerExerciseTools } from './tools/exercise.tools';
 import { registerLoadTools } from './tools/load.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
@@ -45,6 +47,7 @@ export class McpServerFactory {
     batch: EventBatchService,
     series: EventSeriesService,
     cycles: CycleService,
+    equipment: EquipmentService,
     metrics: MetricService,
     load: TrainingLoadService,
     zones: TrainingZoneService,
@@ -60,6 +63,7 @@ export class McpServerFactory {
       batch,
       series,
       cycles,
+      equipment,
       metrics,
       load,
       zones,
@@ -93,6 +97,7 @@ export class McpServerFactory {
     if (ctx.can('write')) {
       registerCalendarWriteTools(server, ctx, this.deps);
       registerAthleteWriteTools(server, ctx, this.deps);
+      registerEquipmentTools(server, ctx, this.deps);
     }
     registerPrompts(server, ctx.can('write'));
     return server;

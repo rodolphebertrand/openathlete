@@ -834,6 +834,8 @@
   "select_type": "Typ wählen",
   "shoe": "Schuh",
   "bike": "Rad",
+  "chain": "Kette",
+  "cassette": "Kassette"
   "sports": "Sportarten",
   "default_equipment": "Standardausrüstung",
   "equipment": "Ausrüstung",
