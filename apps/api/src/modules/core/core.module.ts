@@ -206,6 +206,7 @@ import { YearReviewService } from './services/year-review.service';
     RecordService,
     TrainingZoneService,
     CustomExerciseService,
+    EquipmentService,
     // Recorded files brought by an import from another platform
     ManualFitImportService,
   ],

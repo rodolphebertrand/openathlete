@@ -12,6 +12,7 @@ import { ApiEnvSchemaType } from '@openathlete/shared';
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { CustomExerciseService } from 'src/modules/core/services/custom-exercise.service';
 import { CycleService } from 'src/modules/core/services/cycle.service';
+import { EquipmentService } from 'src/modules/core/services/equipment.service';
 import { EventBatchService } from 'src/modules/core/services/event-batch.service';
 import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
@@ -35,6 +36,7 @@ export type ToolDeps = {
   batch: EventBatchService;
   series: EventSeriesService;
   cycles: CycleService;
+  equipment: EquipmentService;
   metrics: MetricService;
   load: TrainingLoadService;
   zones: TrainingZoneService;

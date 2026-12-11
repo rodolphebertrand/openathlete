@@ -10,6 +10,7 @@ import { registerCalendarReadTools } from './tools/calendar-read.tools';
 import { registerCalendarWriteTools } from './tools/calendar-write.tools';
 import type { ToolDeps } from './tools/deps';
 import { registerExerciseTools } from './tools/exercise.tools';
+import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerLoadTools } from './tools/load.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
 
@@ -24,6 +25,7 @@ async function listTools() {
     registerCalendarReadTools,
     registerCalendarWriteTools,
     registerExerciseTools,
+    registerEquipmentTools,
     registerLoadTools,
     registerQuestionnaireTools,
   ]) {
