@@ -844,6 +844,7 @@
   "bike": "Rower",
   "chain": "Łańcuch",
   "cassette": "Kaseta",
+  "initial_mileage": "Przebieg początkowy",
   "sports": "Sporty",
   "default_equipment": "Domyślny sprzęt",
   "equipment": "Sprzęt",
