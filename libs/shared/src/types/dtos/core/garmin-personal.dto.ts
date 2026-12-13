@@ -13,6 +13,9 @@ const date = z
 export const garminPersonalPreferencesSchema = z
   .object({
     activities: z.boolean(),
+    // Chemin B : consentement separe bien-etre quotidien (optionnel pour
+    // compatibilite des anciennes connexions creees avant le toggle).
+    metrics: z.boolean().optional(),
     automatic: z.boolean(),
   })
   .strict();
