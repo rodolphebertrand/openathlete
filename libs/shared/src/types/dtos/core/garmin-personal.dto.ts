@@ -26,7 +26,7 @@ export const connectGarminPersonalSchema = garminPersonalPreferencesSchema
       .regex(/^[^\s\r\n]+$/),
   })
   .strict();
-export const garminPersonalSyncSchema = z
+export const garminPersonalMetricsSyncSchema = z
   .object({
     startDate: date,
     endDate: date,
@@ -43,6 +43,8 @@ export const garminPersonalSyncSchema = z
     },
     { message: 'Choose up to 366 calendar days ending today or earlier' },
   );
+// Compat historique : les deux noms pointent le schema 366 jours (merge test-157).
+export const garminPersonalSyncSchema = garminPersonalMetricsSyncSchema;
 export type GarminPersonalPreferences = z.infer<
   typeof garminPersonalPreferencesSchema
 >;
