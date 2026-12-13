@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { MetricType } from '@openathlete/database';
 
 export type PersonalHealthDataset =
-  'sleep' | 'heartRate' | 'hrv' | 'bodyBattery' | 'daily' | 'weight' | 'maxmet';
+  'sleep' | 'heartRate' | 'hrv' | 'bodyBattery' | 'daily' | 'weight' | 'maxmet' | 'fitnessAge';
 export interface PersonalHealthMetric {
   type: MetricType;
   value: number;
@@ -129,6 +129,8 @@ const weight = z.array(
     bmi: measurement,
     bodyFat: measurement,
     bodyWater: measurement,
+  }),
+);
 // Daily VO2max estimates per sport. Garmin records them sporadically and each
 // sport carries its own calendar date, so a per-day query returns that day's
 // entry (generic and/or cycling) when Garmin has a fresh estimate.
@@ -144,6 +146,16 @@ const maxmet = z.array(
       .optional(),
   }),
 );
+// The fitnessage endpoint returns the fitness age for a single calendar day
+// (the date is in the path). Only fitnessAge is mapped: chronologicalAge is a
+// static demographic attribute, previousFitnessAge is the prior value, and the
+// components are Garmin's internal inputs (rhr/bmi already come from the
+// heartRate and weight datasets). Garmin reports years as a float; one decimal
+// matches its display and drops the float noise.
+const fitnessage = z.object({
+  fitnessAge: number,
+  lastUpdated: z.string().nullable().optional(),
+});
 
 /** A night belongs to the Garmin calendar day on which it ends, not a UTC timestamp. */
 export function mapPersonalHealth(
@@ -341,6 +353,17 @@ export function mapPersonalHealth(
       if (item.bodyWater != null && item.bodyWater > 0)
         push(MetricType.BODY_WATER, item.bodyWater);
     }
+  if (dataset === 'fitnessAge') {
+    const parsed = fitnessage.safeParse(payload);
+    if (!parsed.success) return invalid();
+    const dto = parsed.data;
+    // The endpoint is date-specific; lastUpdated carries that day. Lenient
+    // guard: if it is stamped on another day (timezone/boundary artifact) treat
+    // it as no data for the requested day rather than a hard failure.
+    const updatedDay = dto.lastUpdated ? dto.lastUpdated.slice(0, 10) : null;
+    if (!sameDay(updatedDay)) return { metrics, invalid: false };
+    if (dto.fitnessAge != null && dto.fitnessAge > 0)
+      push(MetricType.FITNESS_AGE, Math.round(dto.fitnessAge * 10) / 10);
   }
   return { metrics, invalid: false };
 }
