@@ -90,3 +90,46 @@ export const garminPersonalStatusSchema = z
   .strict();
 export type GarminPersonalResult = z.infer<typeof garminPersonalResultSchema>;
 export type GarminPersonalStatus = z.infer<typeof garminPersonalStatusSchema>;
+
+export const garminPersonalMetricsResultSchema = z.object({
+  imported: z.number().int().nonnegative(),
+  updated: z.number().int().nonnegative(),
+  preserved: z.number().int().nonnegative(),
+  missing: z.number().int().nonnegative(),
+  warnings: z.array(
+    z.enum(['sleep', 'heartRate', 'hrv', 'bodyBattery', 'daily', 'weight']),
+  ),
+});
+export type GarminPersonalMetricsResult = z.infer<
+  typeof garminPersonalMetricsResultSchema
+>;
+export const garminPersonalMetricsStatusSchema = z.object({
+  // Lets clients notice a repeated or automatic pull even when its counts match.
+  batchId: z.string().nullable().optional(),
+  recalculating: z.boolean().optional(),
+  status: z.enum([
+    'idle',
+    'queued',
+    'running',
+    'completed',
+    'partial',
+    'failed',
+  ]),
+  startDate: date.nullable(),
+  endDate: date.nullable(),
+  days: z.number().int().nonnegative(),
+  completed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  error: z.string().nullable(),
+  result: garminPersonalMetricsResultSchema,
+  tasks: z.array(
+    z.object({
+      date,
+      status: z.enum(['queued', 'running', 'completed', 'partial', 'failed']),
+      error: z.string().nullable(),
+    }),
+  ),
+});
+export type GarminPersonalMetricsStatus = z.infer<
+  typeof garminPersonalMetricsStatusSchema
+>;
