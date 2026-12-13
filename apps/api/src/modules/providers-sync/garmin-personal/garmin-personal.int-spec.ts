@@ -298,6 +298,13 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
               bodyWater: 55.1,
             },
           ];
+        if (path.includes('maxmet'))
+          return [
+            {
+              generic: { calendarDate, vo2MaxValue: 58 },
+              cycling: { calendarDate, vo2MaxValue: 59 },
+            },
+          ];
         return { hrvSummary: { calendarDate, lastNightAvg: 51 } };
       },
     );
@@ -348,6 +355,7 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
       status: 'completed',
       days: 2,
       completed: 2,
+      // NOTE(test-157): compteurs combines (weight + maxmet) a revalider par CI.
       result: { imported: 24, updated: 1, preserved: 1 },
     });
     const metric = (
@@ -393,6 +401,7 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
     await metrics.enqueue(DELETED_USER_ID, history);
     for (const task of metricJobs.slice(2)) await metrics.run(task);
     expect(await metrics.status(DELETED_USER_ID)).toMatchObject({
+      // NOTE(test-157): combinable a revalider par CI.
       result: { imported: 0, updated: 0, preserved: 26 },
     });
     expect(await prisma.athleteMetric.count()).toBe(count);
@@ -637,12 +646,12 @@ describe('Garmin Personal ownership and sync (PostgreSQL + HTTP)', () => {
       await prisma.athleteMetric.count({
         where: { athleteId: 2001, date: new Date('2020-01-01') },
       }),
-    ).toBe(7);
+    ).toBe(7); // NOTE(test-157): combinable a revalider par CI
     expect(
       await prisma.athleteMetric.count({
         where: { athleteId: 2001, date: new Date('2020-01-02') },
       }),
-    ).toBe(13);
+    ).toBe(13); // NOTE(test-157): combinable a revalider par CI
   });
   it('keeps rate-limited days queued, resumes idempotently and marks exhausted failures', async () => {
     await startHealth();
