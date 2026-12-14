@@ -13,6 +13,7 @@ import {
   AthleteMetric,
   ConnectorProvider,
   MetricType,
+  Prisma,
 } from '@openathlete/database';
 import {
   CreateMetricDto,
@@ -139,7 +140,10 @@ export class MetricService {
     user: AuthUser,
     dto: CreateMetricDto,
     athleteId?: Athlete['athleteId'],
+    /** When given, the metric is written in the caller's transaction */
+    tx?: Prisma.TransactionClient,
   ): Promise<AthleteMetric> {
+    const db = tx ?? this.prisma;
     const ability = await this.abilities.getFor({ user });
 
     // Determine which athlete's metric to create
@@ -147,7 +151,7 @@ export class MetricService {
 
     if (athleteId) {
       // Check if user can manage this athlete's metrics
-      const athlete = await this.prisma.athlete.findUnique({
+      const athlete = await db.athlete.findUnique({
         where: { athleteId: athleteId },
       });
 
@@ -171,7 +175,7 @@ export class MetricService {
       targetAthleteId = athleteId;
     } else {
       // Use current user's athlete ID
-      const athlete = await this.prisma.athlete.findFirst({
+      const athlete = await db.athlete.findFirst({
         where: {
           user: {
             userId: user.userId,
@@ -193,7 +197,7 @@ export class MetricService {
     const date = typeof dto.date === 'string' ? new Date(dto.date) : dto.date;
 
     // Check if a metric already exists for this type and date
-    const existingMetric = await this.prisma.athleteMetric.findUnique({
+    const existingMetric = await db.athleteMetric.findUnique({
       where: {
         athleteId_type_date: {
           athleteId: targetAthleteId,
@@ -206,7 +210,7 @@ export class MetricService {
     if (existingMetric) {
       // Update existing metric instead of creating a new one
       return this.afterChange(
-        await this.prisma.athleteMetric.update({
+        await db.athleteMetric.update({
           where: {
             athleteMetricId: existingMetric.athleteMetricId,
           },
@@ -221,7 +225,7 @@ export class MetricService {
     }
 
     return this.afterChange(
-      await this.prisma.athleteMetric.create({
+      await db.athleteMetric.create({
         data: {
           type: dto.type as MetricType,
           date,
