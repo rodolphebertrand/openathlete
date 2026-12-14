@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} d",
   "metrics_range_label": "Periode",
   "metrics_range_year": "1 jr",
+  "metrics_recalculate_loads": "Belasting herberekenen",
+  "metrics_recalculate_loads_done": "Belasting herberekend: {processed} activiteiten verwerkt, {errors} fouten",
   "metrics_save_failed": "Deze wijziging kon niet worden opgeslagen. Probeer het opnieuw.",
   "metrics_search_placeholder": "Een meting zoeken",
   "metrics_show_all_history": "Alle {count} waarden tonen",

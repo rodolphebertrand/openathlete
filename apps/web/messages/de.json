@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} T",
   "metrics_range_label": "Zeitraum",
   "metrics_range_year": "1 J",
+  "metrics_recalculate_loads": "Ladung neu berechnen",
+  "metrics_recalculate_loads_done": "Ladung neu berechnet: {processed} Aktivitäten verarbeitet, {errors} Fehler",
   "metrics_save_failed": "Diese Änderung konnte nicht gespeichert werden. Versuche es erneut.",
   "metrics_search_placeholder": "Wert suchen",
   "metrics_show_all_history": "Alle {count} Werte anzeigen",

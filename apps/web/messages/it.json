@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} g",
   "metrics_range_label": "Periodo",
   "metrics_range_year": "1 anno",
+  "metrics_recalculate_loads": "Ricalcola il carico",
+  "metrics_recalculate_loads_done": "Carichi ricalcolati: {processed} attività elaborate, {errors} errori",
   "metrics_save_failed": "Impossibile salvare questa modifica. Riprova.",
   "metrics_search_placeholder": "Cerca una metrica",
   "metrics_show_all_history": "Mostra tutti i {count} valori",

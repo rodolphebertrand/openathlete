@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} d",
   "metrics_range_label": "Período",
   "metrics_range_year": "1 ano",
+  "metrics_recalculate_loads": "Recalcular a carga",
+  "metrics_recalculate_loads_done": "Cargas recalculadas: {processed} atividades processadas, {errors} erros",
   "metrics_save_failed": "Não foi possível salvar esta alteração. Tente novamente.",
   "metrics_search_placeholder": "Buscar uma métrica",
   "metrics_show_all_history": "Ver os {count} valores",

@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} j",
   "metrics_range_label": "Période",
   "metrics_range_year": "1 an",
+  "metrics_recalculate_loads": "Recalculer la charge",
+  "metrics_recalculate_loads_done": "Charges recalculées : {processed} activités traitées, {errors} erreurs",
   "metrics_save_failed": "Cette modification n'a pas pu être enregistrée. Réessayez.",
   "metrics_search_placeholder": "Chercher une métrique",
   "metrics_show_all_history": "Voir les {count} valeurs",

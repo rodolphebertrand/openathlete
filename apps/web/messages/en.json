@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} d",
   "metrics_range_label": "Period",
   "metrics_range_year": "1 yr",
+  "metrics_recalculate_loads": "Recalculate loads",
+  "metrics_recalculate_loads_done": "Loads recalculated: {processed} activities processed, {errors} errors",
   "metrics_save_failed": "This change could not be saved. Try again.",
   "metrics_search_placeholder": "Search a metric",
   "metrics_show_all_history": "Show all {count} values",

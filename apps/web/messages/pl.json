@@ -1982,6 +1982,8 @@
   "metrics_range_days": "{days} dni",
   "metrics_range_label": "Okres",
   "metrics_range_year": "1 rok",
+  "metrics_recalculate_loads": "Przelicz obciążenie",
+  "metrics_recalculate_loads_done": "Obciążenie przeliczone: {processed} aktywności przetworzone, {errors} błędów",
   "metrics_save_failed": "Nie udało się zapisać tej zmiany. Spróbuj ponownie.",
   "metrics_search_placeholder": "Szukaj parametru",
   "metrics_show_all_history": "Pokaż wszystkie wartości ({count})",
