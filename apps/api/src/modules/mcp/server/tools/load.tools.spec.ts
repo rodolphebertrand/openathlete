@@ -165,6 +165,7 @@ describe('MCP get_training_load calculationType', () => {
       daily: true,
     });
     expect(result.isError).toBeUndefined();
+    expect(getTrainingLoadHistory.mock.calls[0][3]).toEqual(day('2026-01-15'));
     const content = result.structuredContent as {
       days?: { date: string; load: number; form: number }[];
     };
@@ -172,6 +173,38 @@ describe('MCP get_training_load calculationType', () => {
       { date: '2026-01-14', load: 43, fitness: 81, fatigue: 88, form: -7 },
       { date: '2026-01-15', load: 0, fitness: 80.8, fatigue: 84, form: -3.2 },
     ]);
+  });
+
+  it('returns empty weeks when the history holds no recorded load', async () => {
+    const { tools, server } = mockServer();
+    const getTrainingLoadHistory = jest.fn().mockResolvedValue([]);
+    const ctx = {
+      user: { userId: 7 },
+      athlete: jest.fn().mockResolvedValue({
+        athleteId: 42,
+        today: '2026-01-15',
+        timeZone: 'UTC',
+      }),
+    };
+    registerLoadTools(
+      server as never,
+      ctx as never,
+      {
+        load: { getTrainingLoadHistory },
+      } as never,
+    );
+    const result = await tools.get_training_load({
+      calculationType: 'POWER_TSS',
+      from: '2026-01-05',
+      to: '2026-01-15',
+    });
+    expect(result.isError).toBeUndefined();
+    const content = result.structuredContent as {
+      explanation: string;
+      weeks: unknown[];
+    };
+    expect(content.weeks).toEqual([]);
+    expect(content.explanation).toMatch(/^Load is POWER_TSS/);
   });
 
   it('keeps FOSTER_RPE on the recorded-only path', async () => {

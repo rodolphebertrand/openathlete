@@ -43,12 +43,7 @@ const weekSchema = z.object({
 
 /** The load metric to read; TRIMP is the only one with planning features */
 const calculationTypeInput = z
-  .enum(
-    Object.values(TrainingLoadCalculationType) as [
-      TrainingLoadCalculationType,
-      ...TrainingLoadCalculationType[],
-    ],
-  )
+  .nativeEnum(TrainingLoadCalculationType)
   .default(TrainingLoadCalculationType.TRIMP)
   .describe(
     'Load metric: TRIMP (heart-rate based, default — the only one with planned and recommended weekly load), POWER_TSS (normalized power against the FTP valid on the activity date) or FOSTER_RPE (RPE × minutes). The other two score recorded activities only.',
@@ -212,7 +207,7 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
     {
       title: 'Training load and form',
       description:
-        'Weekly training load, done and planned, with fitness (CTL), fatigue (ATL) and form (TSB) at the end of each week, projected forward over the planned sessions, and the recommended weekly load. Optionally day by day. TRIMP (default) is heart-rate based and the only metric with planning features; POWER_TSS (power) and FOSTER_RPE score recorded activities only. Use it to set progressive weekly loads and to check the form on race day.',
+        'Weekly training load, done and planned, with fitness (CTL), fatigue (ATL) and form (TSB) at the end of each week, projected forward over the planned sessions, and the recommended weekly load. Optionally day by day. TRIMP (default) is heart-rate based and the only metric with planning features; POWER_TSS (power) and FOSTER_RPE score recorded activities only — no future week appears for them, planned sessions carry no measured load yet. Use it to set progressive weekly loads and to check the form on race day.',
       inputSchema: {
         athleteId: athleteIdInput,
         calculationType: calculationTypeInput,
@@ -263,6 +258,9 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
           );
           // Weeks derived from the daily history: the last recorded day of a
           // week carries its end-of-week CTL/ATL/TSB, the week sums its load.
+          // The service returns days in ascending order; sort defensively so
+          // the last recorded day of a week always wins the end-of-week values.
+          days.sort((a, b) => a.date.getTime() - b.date.getTime());
           const byWeek = new Map<
             string,
             { load: number; ctl: number; atl: number; tsb: number }
