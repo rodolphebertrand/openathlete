@@ -20,8 +20,14 @@ const dateKey = (instant: Date) => instant.toISOString().slice(0, 10);
 const weekSchema = z.object({
   weekStart: z.string().describe('Monday'),
   doneLoad: z.number().describe('Load of the activities done'),
-  plannedLoad: z.number().describe('Load of every session planned that week'),
-  remainingLoad: z.number().describe('Planned load still to do, from today'),
+  plannedLoad: z
+    .number()
+    .optional()
+    .describe('Load of every session planned that week (TRIMP only)'),
+  remainingLoad: z
+    .number()
+    .optional()
+    .describe('Planned load still to do, from today (TRIMP only)'),
   fitness: z.number().optional().describe('CTL at the end of the week'),
   fatigue: z.number().optional().describe('ATL at the end of the week'),
   form: z.number().optional().describe('TSB at the end of the week'),
@@ -29,8 +35,38 @@ const weekSchema = z.object({
     .boolean()
     .optional()
     .describe('Not over yet: its form assumes the remaining sessions are done'),
-  recommendedLoad: z.object({ min: z.number(), max: z.number() }),
+  recommendedLoad: z
+    .object({ min: z.number(), max: z.number() })
+    .optional()
+    .describe('Recommended weekly load range (TRIMP only)'),
 });
+
+/** The load metric to read; TRIMP is the only one with planning features */
+const calculationTypeInput = z
+  .enum(
+    Object.values(TrainingLoadCalculationType) as [
+      TrainingLoadCalculationType,
+      ...TrainingLoadCalculationType[],
+    ],
+  )
+  .default(TrainingLoadCalculationType.TRIMP)
+  .describe(
+    'Load metric: TRIMP (heart-rate based, default — the only one with planned and recommended weekly load), POWER_TSS (normalized power against the FTP valid on the activity date) or FOSTER_RPE (RPE × minutes). The other two score recorded activities only.',
+  );
+
+/** What the numbers mean, per calculation type */
+function loadExplanation(calculationType: TrainingLoadCalculationType) {
+  const form =
+    'Form (TSB) describes the balance of recent load and fitness, it does not diagnose: below -20 load is well above fitness, -20 to +25 balanced, above +25 well below it. Before a race, about two weeks of taper: volume down 40 to 60%, intensity kept. Raise the load gradually, with a lighter week every 3 or 4 weeks.';
+  switch (calculationType) {
+    case TrainingLoadCalculationType.POWER_TSS:
+      return `Load is POWER_TSS: power based, from the normalized power against the FTP valid on the activity date. Only recorded activities are scored — planned sessions carry no measured load yet, so weeks show no planned or recommended load and form is not projected. ${form}`;
+    case TrainingLoadCalculationType.FOSTER_RPE:
+      return `Load is FOSTER_RPE: RPE × minutes. Only recorded activities with an RPE are scored — planned sessions carry no measured load yet, so weeks show no planned or recommended load and form is not projected. ${form}`;
+    default:
+      return `Load is TRIMP: heart rate based for activities, estimated from duration and effort for planned sessions. ${form}`;
+  }
+}
 
 const capacitiesOutput = z.object({
   athleteId: z.number(),
@@ -176,9 +212,10 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
     {
       title: 'Training load and form',
       description:
-        'Weekly training load (TRIMP), done and planned, with fitness (CTL), fatigue (ATL) and form (TSB) at the end of each week, projected forward over the planned sessions, and the recommended weekly load. Optionally day by day. Use it to set progressive weekly loads and to check the form on race day.',
+        'Weekly training load, done and planned, with fitness (CTL), fatigue (ATL) and form (TSB) at the end of each week, projected forward over the planned sessions, and the recommended weekly load. Optionally day by day. TRIMP (default) is heart-rate based and the only metric with planning features; POWER_TSS (power) and FOSTER_RPE score recorded activities only. Use it to set progressive weekly loads and to check the form on race day.',
       inputSchema: {
         athleteId: athleteIdInput,
+        calculationType: calculationTypeInput,
         from: localDate()
           .optional()
           .describe('First day; default 12 weeks ago'),
@@ -191,7 +228,13 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
       outputSchema: trainingLoadOutput,
       annotations: READ_ONLY,
     },
-    ({ athleteId, from, to, daily }) =>
+    ({
+      athleteId,
+      calculationType = TrainingLoadCalculationType.TRIMP,
+      from,
+      to,
+      daily,
+    }) =>
       run(trainingLoadOutput, async () => {
         const scope = await ctx.athlete(athleteId);
         const first = from ?? addDaysToDateKey(scope.today, -84);
@@ -206,6 +249,58 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
           );
         }
 
+        // Recorded load ends with today: planned sessions carry no measured
+        // load for the non-TRIMP metrics.
+        const recordedEnd = utcDay(last < scope.today ? last : scope.today);
+
+        if (calculationType !== TrainingLoadCalculationType.TRIMP) {
+          const days = await deps.load.getTrainingLoadHistory(
+            ctx.user,
+            calculationType,
+            utcDay(first),
+            recordedEnd,
+            scope.athleteId,
+          );
+          // Weeks derived from the daily history: the last recorded day of a
+          // week carries its end-of-week CTL/ATL/TSB, the week sums its load.
+          const byWeek = new Map<
+            string,
+            { load: number; ctl: number; atl: number; tsb: number }
+          >();
+          for (const day of days) {
+            const key = mondayOf(dateKey(day.date));
+            const week = byWeek.get(key) ?? { load: 0, ctl: 0, atl: 0, tsb: 0 };
+            week.load += day.load;
+            week.ctl = day.ctl;
+            week.atl = day.atl;
+            week.tsb = day.tsb;
+            byWeek.set(key, week);
+          }
+          return {
+            athleteId: scope.athleteId,
+            today: scope.today,
+            explanation: loadExplanation(calculationType),
+            weeks: [...byWeek.entries()]
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([weekStart, week]) => ({
+                weekStart,
+                doneLoad: round(week.load),
+                fitness: round(week.ctl, 1),
+                fatigue: round(week.atl, 1),
+                form: round(week.tsb, 1),
+              })),
+            ...(daily && {
+              days: days.map((day) => ({
+                date: dateKey(day.date),
+                load: round(day.load),
+                fitness: round(day.ctl, 1),
+                fatigue: round(day.atl, 1),
+                form: round(day.tsb, 1),
+              })),
+            }),
+          };
+        }
+
         const [weeks, days] = await Promise.all([
           deps.load.getWeeklyTrimpSummary(
             ctx.user,
@@ -218,7 +313,7 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
                 ctx.user,
                 TrainingLoadCalculationType.TRIMP,
                 utcDay(first),
-                utcDay(last < scope.today ? last : scope.today),
+                recordedEnd,
                 scope.athleteId,
               )
             : Promise.resolve(null),
@@ -227,8 +322,7 @@ export const registerLoadTools: ToolRegistrar = (server, ctx, deps) => {
         return {
           athleteId: scope.athleteId,
           today: scope.today,
-          explanation:
-            'Load is TRIMP: heart rate based for activities, estimated from duration and effort for planned sessions. Form (TSB) describes the balance of recent load and fitness, it does not diagnose: below -20 load is well above fitness, -20 to +25 balanced, above +25 well below it. Before a race, about two weeks of taper: volume down 40 to 60%, intensity kept. Raise the load gradually, with a lighter week every 3 or 4 weeks.',
+          explanation: loadExplanation(TrainingLoadCalculationType.TRIMP),
           weeks: weeks.map((week) => ({
             weekStart: dateKey(week.weekStart),
             doneLoad: round(week.actualLoad),
