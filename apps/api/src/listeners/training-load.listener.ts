@@ -44,6 +44,7 @@ export class TrainingLoadListener {
           event: {
             select: {
               athleteId: true,
+              startDate: true,
             },
           },
         },
@@ -181,6 +182,7 @@ export class TrainingLoadListener {
         const ftp = await this.trainingLoadService.getFtp(
           athleteId,
           activity.sport,
+          activity.event.startDate,
         );
         if (ftp != null) {
           try {

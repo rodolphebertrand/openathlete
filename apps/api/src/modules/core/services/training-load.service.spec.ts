@@ -362,6 +362,8 @@ describe('TrainingLoadService.calculateActivityLoad POWER_TSS', () => {
     movingTime = 3600,
     hasFtp = true,
     expectedMetricType = MetricType.FTP_CYCLING,
+    activityStartDate = '2026-12-01T08:00:00Z',
+    ftpMetricDate = '2026-06-01T00:00:00Z',
   }: {
     sport?: string;
     stream?: unknown;
@@ -371,7 +373,12 @@ describe('TrainingLoadService.calculateActivityLoad POWER_TSS', () => {
     hasFtp?: boolean;
     /** The FTP metric type getFtp is expected to query for this sport. */
     expectedMetricType?: string;
+    /** When the activity actually happened. */
+    activityStartDate?: string;
+    /** When the athlete's stored FTP metric applies from. */
+    ftpMetricDate?: string;
   } = {}) {
+    const metricDate = new Date(ftpMetricDate);
     const prisma = {
       athlete: {
         findFirst: jest.fn().mockResolvedValue({
@@ -382,7 +389,7 @@ describe('TrainingLoadService.calculateActivityLoad POWER_TSS', () => {
       event: {
         findFirst: jest.fn().mockResolvedValue({
           eventId: 50,
-          startDate: new Date('2026-12-01T08:00:00Z'),
+          startDate: new Date(activityStartDate),
           activity: {
             eventActivityId: 101,
             sport,
@@ -399,10 +406,21 @@ describe('TrainingLoadService.calculateActivityLoad POWER_TSS', () => {
           .mockResolvedValue({ trainingLoadCalculationId: 7 }),
       },
       athleteMetric: {
-        // Answer only for the metric type actually queried: a wrong
-        // sport→FTP bucketing in getFtp then surfaces as a missing-FTP error.
-        findFirst: jest.fn(async ({ where }: { where: { type: string } }) =>
-          hasFtp && where.type === expectedMetricType ? { value: FTP } : null,
+        // Answer only for the metric type actually queried, and only when the
+        // getFtp lookup allows metrics up to the activity's date: a wrong
+        // sport→FTP bucketing or a date filter that ignores the activity then
+        // surfaces as a missing-FTP error.
+        findFirst: jest.fn(
+          async ({
+            where,
+          }: {
+            where: { type: string; date?: { lte: Date } };
+          }) =>
+            hasFtp &&
+            where.type === expectedMetricType &&
+            (!where.date?.lte || where.date.lte >= metricDate)
+              ? { value: FTP }
+              : null,
         ),
       },
       trainingLoadEntry: {
@@ -507,5 +525,34 @@ describe('TrainingLoadService.calculateActivityLoad POWER_TSS', () => {
       service.calculateActivityLoad(athlete, 50, 'POWER_TSS'),
     ).rejects.toThrow('An FTP metric is required');
     expect(prisma.athleteMetric.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('reads FTP metrics only up to the activity date (lookback window)', async () => {
+    const { prisma, service } = setupPower({
+      ftpMetricDate: '2026-06-01T00:00:00Z',
+    });
+    await service.calculateActivityLoad(athlete, 50, 'POWER_TSS');
+    expect(prisma.athleteMetric.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          type: MetricType.FTP_CYCLING,
+          date: { lte: new Date('2026-12-01T08:00:00Z') },
+        }),
+      }),
+    );
+    const created = prisma.trainingLoadEntry.create.mock.calls[0][0];
+    expect(created.data.value).toBeCloseTo((200 / FTP) ** 2 * 100, 5);
+  });
+
+  it('does not score an activity older than its first FTP metric', async () => {
+    const { prisma, service } = setupPower({
+      // The only stored metric (250 W) applies from 2026-06-01; the ride is
+      // from a year earlier, when no FTP change existed yet (design #256).
+      activityStartDate: '2025-06-15T08:00:00Z',
+    });
+    await expect(
+      service.calculateActivityLoad(athlete, 50, 'POWER_TSS'),
+    ).rejects.toThrow('An FTP metric is required');
+    expect(prisma.trainingLoadEntry.create).not.toHaveBeenCalled();
   });
 });

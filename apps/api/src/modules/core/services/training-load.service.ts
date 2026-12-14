@@ -38,8 +38,8 @@ import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 import { uncompressActivityStream } from '../helpers/activity-stream';
 import {
   HeartRateProfile,
-  activityDayStart,
   TssMethod,
+  activityDayStart,
   addUtcDays,
   advanceFitness,
   calculateTrimpFromAverage,
@@ -514,7 +514,11 @@ export class TrainingLoadService {
       }
 
       case 'POWER_TSS': {
-        const ftp = await this.getFtp(athlete.athleteId, activity.sport);
+        const ftp = await this.getFtp(
+          athlete.athleteId,
+          activity.sport,
+          event.startDate,
+        );
         if (ftp == null) {
           throw new Error(
             'An FTP metric is required for POWER_TSS calculation; set your FTP first',
@@ -1028,7 +1032,11 @@ export class TrainingLoadService {
    * POWER_TSS is skipped rather than scored against the wrong FTP. Null also
    * when the athlete has not set an FTP for the relevant bucket.
    */
-  async getFtp(athleteId: number, sport: SportType): Promise<number | null> {
+  async getFtp(
+    athleteId: number,
+    sport: SportType,
+    activityDate: Date,
+  ): Promise<number | null> {
     const runningSports: readonly string[] = FTP_MODEL_SPORTS.running;
     const cyclingSports: readonly string[] = FTP_MODEL_SPORTS.cycling;
     const metricType = runningSports.includes(sport)
@@ -1041,7 +1049,11 @@ export class TrainingLoadService {
     }
 
     const metric = await this.prisma.athleteMetric.findFirst({
-      where: { athleteId, type: metricType },
+      where: {
+        athleteId,
+        type: metricType,
+        date: { lte: activityDate },
+      },
       orderBy: { date: 'desc' },
     });
 
