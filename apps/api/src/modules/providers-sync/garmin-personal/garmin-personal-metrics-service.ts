@@ -446,17 +446,19 @@ export class GarminPersonalMetricsService {
                   ? '/wellness-service/wellness/bodyBattery/reports/daily'
                   : dataset === 'weight'
                     ? `/weight-service/weight/all/${job.date}/${job.date}`
-                  : dataset === 'maxmet'
-                    ? `/metrics-service/metrics/maxmet/daily/${job.date}/${job.date}`
-                  : dataset === 'fitnessAge'
-                    ? `/fitnessage-service/fitnessage/v2/${job.date}`
-                    : '/usersummary-service/v2/dailysummaries';
+                    : dataset === 'maxmet'
+                      ? `/metrics-service/metrics/maxmet/daily/${job.date}/${job.date}`
+                      : dataset === 'fitnessAge'
+                        ? `/fitnessage-service/fitnessage/v2/${job.date}`
+                        : '/usersummary-service/v2/dailysummaries';
         const get = () =>
           this.client.get(
             credentials,
             path,
-            dataset === 'hrv' || dataset === 'weight' ||
-            dataset === 'maxmet' || dataset === 'fitnessAge'
+            dataset === 'hrv' ||
+              dataset === 'weight' ||
+              dataset === 'maxmet' ||
+              dataset === 'fitnessAge'
               ? undefined
               : dataset === 'bodyBattery' || dataset === 'daily'
                 ? { startDate: job.date, endDate: job.date }

@@ -537,6 +537,5 @@ describe('Garmin Personal daily wellness mapping', () => {
         date,
       ),
     ).toEqual({ metrics: [], invalid: true });
-
   });
 });

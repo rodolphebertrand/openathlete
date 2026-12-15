@@ -3,7 +3,14 @@ import { z } from 'zod';
 import { MetricType } from '@openathlete/database';
 
 export type PersonalHealthDataset =
-  'sleep' | 'heartRate' | 'hrv' | 'bodyBattery' | 'daily' | 'weight' | 'maxmet' | 'fitnessAge';
+  | 'sleep'
+  | 'heartRate'
+  | 'hrv'
+  | 'bodyBattery'
+  | 'daily'
+  | 'weight'
+  | 'maxmet'
+  | 'fitnessAge';
 export interface PersonalHealthMetric {
   type: MetricType;
   value: number;
