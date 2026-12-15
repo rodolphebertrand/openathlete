@@ -13,7 +13,7 @@ import { isPlausibleRecord } from '../helpers/record-plausibility';
  * computed with an older version are recomputed in the background
  * (RecordsBackfillService).
  */
-export const RECORDS_VERSION = 5;
+export const RECORDS_VERSION = 6;
 
 @Injectable()
 export class ActivityRecordsService {
@@ -37,6 +37,7 @@ export class ActivityRecordsService {
             uncompressActivityStream(
               activity.stream as CompressedActivityStream,
             ),
+            activity.sport,
           ).filter((record) => isPlausibleRecord(record, activity.sport))
         : [];
 

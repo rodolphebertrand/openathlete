@@ -6,6 +6,7 @@ import {
 } from '@/api/garmin-personal/garmin-personal.hooks';
 import { garminPersonalKeys } from '@/api/garmin-personal/garmin-personal.keys';
 import { useGetMeQuery } from '@/api/user';
+import { MultiSportSelector } from '@/components/training-zone-editor/multi-sport-selector';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -46,14 +47,28 @@ function statusLabel(status: GarminPersonalStatus['status']) {
   }
 }
 
-export function GarminPersonalSection() {
+export function GarminPersonalSection({
+  onConnected,
+}: {
+  onConnected?: () => void;
+} = {}) {
   const { data: user } = useGetMeQuery();
   return user ? (
-    <PersonalConnection key={user.userId} userId={user.userId} />
+    <PersonalConnection
+      key={user.userId}
+      userId={user.userId}
+      onConnected={onConnected}
+    />
   ) : null;
 }
 
-function PersonalConnection({ userId }: { userId: number }) {
+function PersonalConnection({
+  userId,
+  onConnected,
+}: {
+  userId: number;
+  onConnected?: () => void;
+}) {
   const cache = useQueryClient();
   const key = garminPersonalKeys.status(userId);
   const [apiKey, setApiKey] = useState('');
@@ -93,6 +108,7 @@ function PersonalConnection({ userId }: { userId: number }) {
     onSuccess: (value) => {
       setApiKey('');
       update(value);
+      if (value.connected) onConnected?.();
     },
     onError: (error) => {
       setApiKey('');
@@ -106,8 +122,19 @@ function PersonalConnection({ userId }: { userId: number }) {
   });
   const preferences = useMutation({
     mutationFn: GarminPersonalAPI.preferences,
+    // Sports are picked one after another: the next change must start from
+    // the list the previous one sent
+    onMutate: async (next) => {
+      await cache.cancelQueries({ queryKey: key });
+      cache.setQueryData<GarminPersonalStatus>(key, (current) =>
+        current ? { ...current, preferences: next } : current,
+      );
+    },
     onSuccess: update,
-    onError: failed,
+    onError: () => {
+      void cache.invalidateQueries({ queryKey: key });
+      failed();
+    },
   });
   const disconnect = useMutation({
     mutationFn: GarminPersonalAPI.disconnect,
@@ -237,6 +264,27 @@ function PersonalConnection({ userId }: { userId: number }) {
             >
               {m.garmin_personal_automatic_help()}
             </p>
+            {value?.connected && selected.activities && (
+              <div className="space-y-2">
+                <p className="text-sm font-medium">
+                  {m.import_sport_filter_label()}
+                </p>
+                <MultiSportSelector
+                  aria-label={m.import_sport_filter_label()}
+                  value={value.preferences.excludedSports ?? []}
+                  onChange={(excludedSports) =>
+                    preferences.mutate({ ...value.preferences, excludedSports })
+                  }
+                  selectAll={false}
+                  icons
+                  placeholder={m.import_sport_filter_none()}
+                  disabled={running || healthRunning}
+                />
+                <p className="text-sm text-muted-foreground">
+                  {m.import_sport_filter_description({ provider: 'Garmin' })}
+                </p>
+              </div>
+            )}
             {(running || healthRunning) && (
               <p className="text-sm text-muted-foreground">
                 {m.garmin_personal_preferences_locked()}
@@ -261,7 +309,13 @@ function PersonalConnection({ userId }: { userId: number }) {
                 maxLength={4096}
                 disabled={busy}
               />
-              <Button type="submit" disabled={busy || apiKey.trim().length < 8}>
+              <Button
+                type="submit"
+                isLoading={connect.isPending}
+                aria-label={m.garmin_personal_save()}
+                aria-busy={connect.isPending}
+                disabled={busy || apiKey.trim().length < 8}
+              >
                 {m.garmin_personal_save()}
               </Button>
             </form>
@@ -334,6 +388,9 @@ function PersonalConnection({ userId }: { userId: number }) {
                     })}
                     {(value.result.skipped ?? 0) > 0
                       ? ` ${m.garmin_personal_skipped({ count: String(value.result.skipped) })}`
+                      : ''}
+                    {(value.result.filtered ?? 0) > 0
+                      ? ` ${m.garmin_personal_filtered({ count: String(value.result.filtered) })}`
                       : ''}
                     {value.result.truncated
                       ? ` ${m.garmin_personal_truncated()}`

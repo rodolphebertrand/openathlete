@@ -353,24 +353,6 @@ export function mapPersonalHealth(
       if (item.bodyWater != null && item.bodyWater > 0)
         push(MetricType.BODY_WATER, item.bodyWater);
     }
-  } else if (dataset === 'maxmet') {
-    const parsed = maxmet.safeParse(payload);
-    if (!parsed.success) return invalid();
-    for (const item of parsed.data) {
-      const { generic, cycling } = item;
-      if (
-        generic?.vo2MaxValue != null &&
-        generic.vo2MaxValue > 0 &&
-        sameDay(generic.calendarDate)
-      )
-        push(MetricType.VO2MAX, generic.vo2MaxValue);
-      if (
-        cycling?.vo2MaxValue != null &&
-        cycling.vo2MaxValue > 0 &&
-        sameDay(cycling.calendarDate)
-      )
-        push(MetricType.VO2MAX_CYCLING, cycling.vo2MaxValue);
-    }
   } else if (dataset === 'fitnessAge') {
     const parsed = fitnessage.safeParse(payload);
     if (!parsed.success) return invalid();

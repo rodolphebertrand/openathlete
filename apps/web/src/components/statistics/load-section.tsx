@@ -14,6 +14,7 @@ import { TrainingLoadChart } from '../training-load';
 import { LoadTypeToggle } from '../training-load/load-type-toggle';
 import { Card, CardContent } from '../ui/card';
 import { MetricInfo } from './metric-info';
+import { MonotonyCard } from './monotony-card';
 import { StatSection } from './stat-section';
 import { Period } from './statistics-period';
 
@@ -96,6 +97,13 @@ export function LoadSection({ athleteId, period, compared, sport, group }: P) {
             sport={sport}
             group={group}
             calculationType={calculationType}
+            enabled={visible}
+          />
+          <MonotonyCard
+            athleteId={athleteId}
+            period={period}
+            sport={sport}
+            group={group}
             enabled={visible}
           />
           {isRunning(sport) && period && (

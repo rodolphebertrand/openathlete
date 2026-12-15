@@ -5,6 +5,7 @@ import {
 } from '@/api/event';
 import { useTrainingLoadMetrics } from '@/api/training-load';
 import { useGetMeQuery } from '@/api/user';
+import { WeeklyReviewCard } from '@/components/ai-insight/weekly-review-card';
 import {
   complianceDotClass,
   getCompliance,
@@ -284,6 +285,7 @@ function TodayScreen() {
       <SupportCampaignBanner />
       <SupporterValueCard />
       <PendingQuestionnaires />
+      <WeeklyReviewCard />
       <YearReviewButton variant="card" />
 
       <Section title={m.today_session()}>

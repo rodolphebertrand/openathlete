@@ -364,6 +364,7 @@ export class AccountExportService {
             activities: true,
             metrics: true,
             automatic: true,
+            excludedSports: true,
             status: true,
             lastSyncedAt: true,
             createdAt: true,
@@ -377,6 +378,11 @@ export class AccountExportService {
             externalUserId: true,
             scopes: true,
             importActivitiesEnabled: true,
+            excludedSports: true,
+            // Activities the sport filter left out, as receipts
+            skippedImports: {
+              select: { externalId: true, sport: true, createdAt: true },
+            },
             exportWorkoutsEnabled: true,
             importMetricsEnabled: true,
             activityDescriptionEnabled: true,
@@ -494,48 +500,61 @@ export class AccountExportService {
 
   /** Providers, models and instructions the user set up, never the keys. */
   private async aiSettings(userId: number) {
-    const [credentials, models, instructions, usage] = await Promise.all([
-      this.prisma.aiCredential.findMany({
-        where: { userId },
-        select: {
-          provider: true,
-          label: true,
-          apiKeyHint: true,
-          baseUrl: true,
-          createdAt: true,
-        },
-      }),
-      this.prisma.aiModelPreference.findMany({
-        where: { userId },
-        select: {
-          task: true,
-          modelId: true,
-          credential: { select: { label: true } },
-        },
-      }),
-      this.prisma.aiCustomInstruction.findMany({
-        where: { userId },
-        select: { task: true, instructions: true, updatedAt: true },
-        orderBy: { task: 'asc' },
-      }),
-      this.prisma.aiUsage.findMany({
-        where: { userId },
-        select: {
-          day: true,
-          task: true,
-          source: true,
-          inputTokens: true,
-          outputTokens: true,
-          calls: true,
-        },
-        orderBy: [{ day: 'asc' }, { task: 'asc' }],
-      }),
-    ]);
+    const [credentials, models, instructions, usage, insights] =
+      await Promise.all([
+        this.prisma.aiCredential.findMany({
+          where: { userId },
+          select: {
+            provider: true,
+            label: true,
+            apiKeyHint: true,
+            baseUrl: true,
+            createdAt: true,
+          },
+        }),
+        this.prisma.aiModelPreference.findMany({
+          where: { userId },
+          select: {
+            task: true,
+            modelId: true,
+            credential: { select: { label: true } },
+          },
+        }),
+        this.prisma.aiCustomInstruction.findMany({
+          where: { userId },
+          select: { task: true, instructions: true, updatedAt: true },
+          orderBy: { task: 'asc' },
+        }),
+        this.prisma.aiUsage.findMany({
+          where: { userId },
+          select: {
+            day: true,
+            task: true,
+            source: true,
+            inputTokens: true,
+            outputTokens: true,
+            calls: true,
+          },
+          orderBy: [{ day: 'asc' }, { task: 'asc' }],
+        }),
+        // What the AI wrote for the user: reviews, explanations, drafts
+        this.prisma.aiInsight.findMany({
+          where: { userId, status: 'READY' },
+          select: {
+            kind: true,
+            subjectKey: true,
+            result: true,
+            requestedAt: true,
+          },
+          orderBy: { requestedAt: 'asc' },
+        }),
+      ]);
     return {
       keys: credentials,
       models,
       instructions,
       usage: monthlyAiUsage(usage),
+      insights,
     };
   }
 

@@ -5,7 +5,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import { MetricType, TrainingZoneType } from '@openathlete/database';
 import {
@@ -16,6 +18,7 @@ import {
   powerZoneBounds,
 } from '@openathlete/shared';
 
+import { PlannedLoadInputsChangedEvent } from 'src/events';
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
@@ -55,6 +58,7 @@ export class TrainingZoneService {
     private readonly prisma: PrismaService,
     private readonly abilities: CaslAbilityFactory,
     private readonly metrics: MetricService,
+    @Optional() private readonly eventEmitter?: EventEmitter2,
   ) {}
 
   async getAllForAthlete(user: AuthUser, athleteId: number) {
@@ -75,12 +79,20 @@ export class TrainingZoneService {
     return zones;
   }
 
-  /** Time in zones depends on the zones: the background job reads it again */
-  private async refreshIntensity(athleteId: number) {
+  /**
+   * Time in zones depends on the zones: the background job reads it again.
+   * So does the load of planned sessions set in zones: the recalculation job
+   * estimates it again.
+   */
+  private async afterZonesChange(athleteId: number) {
     await this.prisma.eventActivity.updateMany({
       where: { event: { athleteId } },
       data: { intensityVersion: 0 },
     });
+    this.eventEmitter?.emit(
+      PlannedLoadInputsChangedEvent.SLUG,
+      new PlannedLoadInputsChangedEvent({ athleteId }),
+    );
   }
 
   async create(user: AuthUser, dto: CreateTrainingZoneDto) {
@@ -110,7 +122,7 @@ export class TrainingZoneService {
       },
       include: { values: true },
     });
-    await this.refreshIntensity(dto.athleteId);
+    await this.afterZonesChange(dto.athleteId);
     return zone;
   }
 
@@ -155,7 +167,7 @@ export class TrainingZoneService {
       },
       include: { values: true },
     });
-    await this.refreshIntensity(zone.athleteId);
+    await this.afterZonesChange(zone.athleteId);
     return updatedZone;
   }
 
@@ -178,7 +190,7 @@ export class TrainingZoneService {
     await this.prisma.trainingZone.delete({
       where: { trainingZoneId: trainingZoneId },
     });
-    await this.refreshIntensity(zone.athleteId);
+    await this.afterZonesChange(zone.athleteId);
     return { success: true };
   }
 
@@ -285,7 +297,7 @@ export class TrainingZoneService {
       return out;
     });
 
-    await this.refreshIntensity(athleteId);
+    await this.afterZonesChange(athleteId);
     return { previousFtp: previous?.value ?? null, zones: rescaled };
   }
 }

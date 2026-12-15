@@ -88,6 +88,48 @@ API receipts. Later imports through those other connections, or concurrent impor
 through different providers, can still create duplicates. Use one automatic source
 for an overlapping recording until shared reconciliation supports both orders.
 
+## Daily wellness and historical imports
+
+Daily wellness imports sleep duration and stages (deep, light, REM and awake),
+sleep score, naps, sleep respiration and SpO₂ averages, resting heart rate and
+nightly HRV (average and highest five-minute average), when Garmin returns them.
+VO₂max estimates (running and cycling) are imported on the days Garmin computes a
+new one; most days have none, so they count as missing in the import summary.
+It also imports Body Battery charged/drained totals and existing daily summary
+metrics: steps, distance, floors, calories, intensity minutes, daily heart-rate
+extremes, stress, respiration and pulse oximetry. No new metric types are invented
+for fields the application cannot represent. Dedicated heart-rate and Body Battery
+endpoints take precedence over duplicate fields in the daily summary. These are dated records, not just a snapshot:
+the same inclusive historical range selected for activities queues one independent
+wellness task per calendar day. The 28-day selection limit is an OpenAthlete limit,
+not a claim about Garmin's retention or API quota. Availability depends on the
+account, device, permissions and recorded data; no earliest historical date is
+assumed. A sleep night is stored under Garmin's date for the day on which it ends.
+
+The wellness panel shows the latest batch, counts and per-day tasks. The missing
+counter counts dataset queries that yielded no metrics, not duplicate activities.
+A malformed response raises an endpoint warning. Sleep accepts the Personal API's
+flat DTO and older wrapped DTOs. Body Battery returns a daily array; daily V2
+summaries return a `data` array grouped into topics.
+The dashboard keeps watching imports after leaving Settings, refreshes inactive
+metric queries too, and refreshes derived views once queued load recalculation ends. A queued
+request is not a completed import. Missing values stay absent; measured zero sleep
+stages are distinct from missing stages. Unreadable or inaccessible datasets produce
+a partial result without preventing other datasets or days from importing.
+Repeating a range matches metrics by athlete, metric type and date. Values entered
+manually or imported from another provider are preserved; existing Garmin values
+may be refreshed. Metric values use the same two-decimal rounding as the official Garmin connector;
+sleep durations remain in hours.
+
+Wellness and activity tasks use conservative shared pacing of one request per
+second per personal key, across workers. This is a local safeguard, not a published
+Garmin quota. HTTP 429 pauses requests using `Retry-After` (or 60 seconds if absent),
+and wellness tasks are delayed separately from transient-error retries, with at most
+three cooldown retries per daily task. Further rate limits mark that task failed.
+Transient wellness failures retry with backoff; exhausted failures are shown per day.
+An expired worker lease becomes a retryable failure, and a new import can retry it.
+Turning wellness off, replacing a key or disconnecting cancels active wellness tasks.
+
 ## Credentials and disconnecting
 
 The browser never receives a saved key or token. Both are encrypted at rest using

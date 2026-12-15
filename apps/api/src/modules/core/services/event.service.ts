@@ -21,7 +21,6 @@ import {
   EventNote,
   EventTraining,
   EventType,
-  MetricType,
   Prisma,
 } from '@openathlete/database';
 import {
@@ -75,6 +74,7 @@ import {
 import { OWN_SESSION, resolveStepsOrRefuse } from '../helpers/athlete-targets';
 import { setActivityEquipment } from '../helpers/equipment-assignment';
 import {
+  PLANNED_LOAD_METRICS,
   PlannedWorkoutStep,
   estimatePlannedSessionTrimp,
   getHeartRateProfile,
@@ -817,8 +817,9 @@ export class EventService {
   /**
    * Computes the deterministic training load for a planned session upon creation
    * or update. If deterministic estimation is not possible (e.g. structured
-   * workout with pace/power/distance steps), enqueues an AI estimation job if
-   * the session is in the future.
+   * workout with power or open steps, or paces without the athlete's VMA or
+   * threshold pace), enqueues an AI estimation job if the session is in the
+   * future.
    */
   async computeAndApplyPlannedTrainingLoad(
     eventId: number,
@@ -827,7 +828,7 @@ export class EventService {
     isFuture: boolean,
   ): Promise<number | null> {
     try {
-      const [event, hrMax, hrRest, hrThreshold] = await Promise.all([
+      const [event, latest] = await Promise.all([
         this.prisma.event.findUnique({
           where: { eventId },
           include: {
@@ -861,18 +862,14 @@ export class EventService {
             },
           },
         }),
-        this.prisma.athleteMetric.findFirst({
-          where: { athleteId, type: MetricType.HR_MAX },
-          orderBy: { date: 'desc' },
-        }),
-        this.prisma.athleteMetric.findFirst({
-          where: { athleteId, type: MetricType.HR_REST },
-          orderBy: { date: 'desc' },
-        }),
-        this.prisma.athleteMetric.findFirst({
-          where: { athleteId, type: MetricType.HR_THRESHOLD },
-          orderBy: { date: 'desc' },
-        }),
+        Promise.all(
+          PLANNED_LOAD_METRICS.map((type) =>
+            this.prisma.athleteMetric.findFirst({
+              where: { athleteId, type },
+              orderBy: { date: 'desc' },
+            }),
+          ),
+        ),
       ]);
 
       if (!event?.training || !event.athlete) {
@@ -880,15 +877,10 @@ export class EventService {
       }
 
       const profile = getHeartRateProfile(
-        [
-          ...(hrMax ? [{ type: MetricType.HR_MAX, value: hrMax.value }] : []),
-          ...(hrRest
-            ? [{ type: MetricType.HR_REST, value: hrRest.value }]
-            : []),
-          ...(hrThreshold
-            ? [{ type: MetricType.HR_THRESHOLD, value: hrThreshold.value }]
-            : []),
-        ],
+        PLANNED_LOAD_METRICS.flatMap((type, index) => {
+          const metric = latest[index];
+          return metric ? [{ type, value: metric.value }] : [];
+        }),
         event.athlete.user.gender,
       );
 

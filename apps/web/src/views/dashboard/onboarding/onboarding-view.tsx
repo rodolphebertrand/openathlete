@@ -1,4 +1,5 @@
 import { useGetMyAthleteQuery, useGetMyCoachesQuery } from '@/api/athlete';
+import { useGarminPersonalStatus } from '@/api/garmin-personal/garmin-personal.hooks';
 import { useInstanceInfoQuery } from '@/api/instance';
 import { useRequestMigrationHelpMutation } from '@/api/migration';
 import { ProviderAPI, useGetConnectedProvidersQuery } from '@/api/provider';
@@ -28,6 +29,7 @@ import { takeReturnTo } from '@/utils/return-to';
 import { cn } from '@/utils/shadcn';
 import {
   forgetSignupAttribution,
+  readInstallAttribution,
   readSignupAttribution,
 } from '@/utils/signup-attribution';
 import { takeSignupIntent } from '@/utils/signup-intent';
@@ -53,6 +55,7 @@ import {
   type OnboardingProgress,
   type OnboardingStep,
   coachStart,
+  hasTeam,
   isEmail,
   lastWeeksRange,
   nextStep,
@@ -64,6 +67,7 @@ import { RACE_DISTANCE_LABELS } from './onboarding-labels';
 import {
   CurrentToolStep,
   EmailListInput,
+  EmailPasteInput,
   GoalStep,
   HoursStep,
   InviteCoachStep,
@@ -163,6 +167,14 @@ export function OnboardingView() {
   const { data: athlete } = useGetMyAthleteQuery();
   const { data: connected = [], isLoading: isLoadingConnected } =
     useGetConnectedProvidersQuery();
+  const { data: personal, isLoading: isLoadingPersonal } =
+    useGarminPersonalStatus(
+      user?.userId ?? 0,
+      !!user && instance?.garminPersonalApi === true,
+    );
+  const personalConnected =
+    instance?.garminPersonalApi === true && personal?.connected === true;
+  const hasDevice = connected.length > 0 || personalConnected;
 
   const context = useMemo(
     () => ({
@@ -231,7 +243,11 @@ export function OnboardingView() {
   useEffect(() => {
     if (pendingUserId === undefined) return;
     const attribution = readSignupAttribution();
-    if (attribution) recordSignupAttribution(attribution);
+    if (attribution) return recordSignupAttribution(attribution);
+    // The Android app has no link of its own: the one that led to its install
+    void readInstallAttribution().then(
+      (install) => install && recordSignupAttribution(install),
+    );
   }, [pendingUserId, recordSignupAttribution]);
 
   useEffect(() => {
@@ -350,6 +366,8 @@ export function OnboardingView() {
   const complete = useCompleteOnboardingMutation({
     onSuccess: async (_, dto) => {
       finishedRef.current = true;
+      // The route guard reads this cache, independently of auth.initialize().
+      await queryClient.invalidateQueries({ queryKey: [userKeys.getMe] });
       posthog?.capture(AnalyticsEvent.onboarding_completed, {
         roles: dto.roles,
         acquisition_source:
@@ -362,7 +380,7 @@ export function OnboardingView() {
         coach_start: coachStart(snapshotRef.current.answers),
         sports_count: dto.practicedSports?.length ?? 0,
         target_race: !!dto.targetRace,
-        device_connected: connected.length > 0,
+        device_connected: hasDevice,
         variant: VARIANT,
       });
       setProgress((p) => ({
@@ -529,12 +547,20 @@ export function OnboardingView() {
                 subtitle={m.onboarding_invite_athletes_subtitle()}
               />
               <CoachJoinLinkCard />
-              <EmailListInput
-                id="onboarding-athlete-emails"
-                label={m.onboarding_invite_athletes_emails()}
-                emails={answers.athleteEmails}
-                onChange={(athleteEmails) => update({ athleteEmails })}
-              />
+              {hasTeam(answers) ? (
+                <EmailPasteInput
+                  id="onboarding-athlete-emails"
+                  emails={answers.athleteEmails}
+                  onChange={(athleteEmails) => update({ athleteEmails })}
+                />
+              ) : (
+                <EmailListInput
+                  id="onboarding-athlete-emails"
+                  label={m.onboarding_invite_athletes_emails()}
+                  emails={answers.athleteEmails}
+                  onChange={(athleteEmails) => update({ athleteEmails })}
+                />
+              )}
             </>
           ),
           footer: (
@@ -633,23 +659,23 @@ export function OnboardingView() {
           body: (
             <ConnectStep
               connected={connected}
-              isLoadingConnected={isLoadingConnected}
+              personalConnected={personalConnected}
+              isLoadingConnected={isLoadingConnected || isLoadingPersonal}
             />
           ),
-          footer:
-            connected.length > 0 ? (
-              <Button className="h-12 w-full" onClick={() => advance()}>
-                {m.onboarding_continue()}
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                className="h-11 w-full"
-                onClick={() => advance({}, { skipped: true })}
-              >
-                {m.onboarding_connect_none()}
-              </Button>
-            ),
+          footer: hasDevice ? (
+            <Button className="h-12 w-full" onClick={() => advance()}>
+              {m.onboarding_continue()}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              className="h-11 w-full"
+              onClick={() => advance({}, { skipped: true })}
+            >
+              {m.onboarding_connect_none()}
+            </Button>
+          ),
         };
       case 'hours':
         return {
@@ -717,7 +743,7 @@ export function OnboardingView() {
               athlete={isAthlete}
               coach={isCoach}
               athleteId={athlete?.athleteId}
-              hasDevice={connected.length > 0}
+              hasDevice={hasDevice}
               importing={!!importing}
               race={race}
               onConnect={() => {

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { excludedSportsSchema } from './provider-preferences.dto';
+
 const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -17,6 +19,8 @@ export const garminPersonalPreferencesSchema = z
     // compatibilite des anciennes connexions creees avant le toggle).
     metrics: z.boolean().optional(),
     automatic: z.boolean(),
+    /** Sports left out of the activity import; omitted keeps the current */
+    excludedSports: excludedSportsSchema.optional(),
   })
   .strict();
 export const connectGarminPersonalSchema = garminPersonalPreferencesSchema
@@ -66,6 +70,8 @@ export const garminPersonalResultSchema = z
     matched: z.number().int().nonnegative(),
     // Older persisted results predate terminal unsupported-file receipts.
     skipped: z.number().int().nonnegative().default(0),
+    /** Left out by the sport filter; older results predate it */
+    filtered: z.number().int().nonnegative().default(0),
     needsReview: z.number().int().nonnegative(),
     failed: z.number().int().nonnegative(),
     pending: z.number().int().nonnegative(),
