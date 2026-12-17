@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Ladung neu berechnen",
   "metrics_recalculate_loads_done": "Ladung neu berechnet: {processed} Aktivitäten verarbeitet, {errors} Fehler",
   "statistics_load_empty_power": "Die Belastung kommt aus der Leistung: Erfasse deine Aktivitäten mit einem Leistungsmesser, und hinterlege deine FTP in deinen Metriken.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": "Energieaufnahme",
+  "sweat_lost": "Schweißverlust",
+  "fluids_ingested": "Flüssigkeitsaufnahme",
+  "kcal": "kcal",
+  "ml": "ml"
 }

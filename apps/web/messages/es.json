@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Recalcular la carga",
   "metrics_recalculate_loads_done": "Cargas recalculadas: {processed} actividades procesadas, {errors} errores",
   "statistics_load_empty_power": "La carga viene de la potencia: registra tus actividades con un medidor de potencia, y define tu FTP en tus métricas.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": "Energía consumida",
+  "sweat_lost": "Sudor perdido",
+  "fluids_ingested": "Fluidos ingeridos",
+  "kcal": "kcal",
+  "ml": "ml"
 }

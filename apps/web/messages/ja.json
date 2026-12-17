@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Recalculate loads",
   "metrics_recalculate_loads_done": "Loads recalculated: {processed} activities processed, {errors} errors",
   "statistics_load_empty_power": "Load comes from power: record your activities with a power meter, and set your FTP in your metrics.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": " ENERGIE",
+  "sweat_lost": "hnswater",
+  "fluids_ingested": "gnbtsupt",
+  "kcal": "kcal",
+  "ml": "ml"
 }

@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Belasting herberekenen",
   "metrics_recalculate_loads_done": "Belasting herberekend: {processed} activiteiten verwerkt, {errors} fouten",
   "statistics_load_empty_power": "Belasting komt van vermogen: leg je activiteiten vast met een vermogensmeter, en stel je FTP in bij je metrics.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": "Energie-inname",
+  "sweat_lost": "Zweetverlies",
+  "fluids_ingested": "Vochtinname",
+  "kcal": "kcal",
+  "ml": "ml"
 }

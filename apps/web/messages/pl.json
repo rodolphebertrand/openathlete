@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Przelicz obciążenie",
   "metrics_recalculate_loads_done": "Obciążenie przeliczone: {processed} aktywności przetworzone, {errors} błędów",
   "statistics_load_empty_power": "Obciążenie pochodzi z mocy: zapisuj aktywności z miernikiem mocy, i ustaw swoje FTP w metrykach.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": "Energia spożyta",
+  "sweat_lost": "Utracona woda",
+  "fluids_ingested": "Spożyte płyny",
+  "kcal": "kcal",
+  "ml": "ml"
 }

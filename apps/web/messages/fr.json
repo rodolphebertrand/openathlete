@@ -4530,5 +4530,10 @@
   "metrics_recalculate_loads": "Recalculer la charge",
   "metrics_recalculate_loads_done": "Charges recalculées : {processed} activités traitées, {errors} erreurs",
   "statistics_load_empty_power": "La charge vient de la puissance : enregistrez vos activités avec un capteur de puissance, et renseignez votre FTP dans vos métriques.",
-  "tss_unit": "TSS"
+  "tss_unit": "TSS",
+  "calories_consumed": "Énergie consommée",
+  "sweat_lost": "Transpiration",
+  "fluids_ingested": "Hydratation",
+  "kcal": "kcal",
+  "ml": "ml"
 }
