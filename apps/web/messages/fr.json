@@ -4535,5 +4535,6 @@
   "sweat_lost": "Transpiration",
   "fluids_ingested": "Hydratation",
   "kcal": "kcal",
-  "ml": "ml"
+  "ml": "ml",
+  "dfa_alpha1": "DFA α1"
 }
