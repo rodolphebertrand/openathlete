@@ -28,6 +28,9 @@ model Equipment {
   distanceOffset Float        @default(0) @map("distance_offset")
   /// Sports this equipment is used for
   sports        SportType[]
+  /// When the athlete stopped using it: it keeps its activities but is never
+  /// attached to new ones. Null while in use.
+  retiredAt     DateTime?     @map("retired_at")
 
   // relationships
   athlete    Athlete         @relation(fields: [athleteId], references: [athleteId])

@@ -14,6 +14,7 @@ import {
   strengthSteps,
 } from '@openathlete/shared';
 
+import { startOfZonedDay } from 'src/common/utils/time-zone';
 import { CaslAbilityFactory } from 'src/modules/auth';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import {
@@ -23,6 +24,7 @@ import {
   DELETED_USER_ID,
   accountFixtureSql,
 } from 'src/modules/auth/services/account-deletion.fixture';
+import { toZonedDateKey } from 'src/modules/core/helpers/training-load';
 import { CoachNoteService } from 'src/modules/core/services/coach-note.service';
 import { CoachService } from 'src/modules/core/services/coach.service';
 import { CustomExerciseService } from 'src/modules/core/services/custom-exercise.service';
@@ -33,6 +35,7 @@ import { EventBulkService } from 'src/modules/core/services/event-bulk.service';
 import { EventSeriesService } from 'src/modules/core/services/event-series.service';
 import { EventService } from 'src/modules/core/services/event.service';
 import { MetricService } from 'src/modules/core/services/metric.service';
+import { EquipmentProcessor } from 'src/modules/core/services/pipeline/processors/equipment.processor';
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
 import { TrainingLoadService } from 'src/modules/core/services/training-load.service';
@@ -96,6 +99,7 @@ describe('MCP tools (PostgreSQL)', () => {
   let prisma: PrismaService;
   let factory: McpServerFactory;
   let events: EventService;
+  const addActivityProcessingJob = jest.fn().mockResolvedValue(undefined);
   const athlete = {
     userId: DELETED_USER_ID,
     email: 'athlete@example.com',
@@ -107,19 +111,21 @@ describe('MCP tools (PostgreSQL)', () => {
     prisma = new PrismaService({ datasourceUrl: databaseUrl });
     await prisma.$connect();
     const abilities = new CaslAbilityFactory();
+    const threads = new MessageThreadService(prisma);
+    const messages = new MessageService(prisma, threads);
     events = new EventService(
       prisma,
       abilities,
       new EventEmitter2(),
-      {} as never,
-      {} as never,
+      threads,
+      messages,
       { deleteExportsForWorkout: jest.fn() } as never,
       {} as never,
+      undefined,
+      undefined,
+      { addActivityProcessingJob } as never,
     );
     const bulk = new EventBulkService(prisma, abilities, events);
-    const threads = new MessageThreadService(prisma);
-    const messages = new MessageService(prisma, threads);
-    const metrics = new MetricService(prisma, abilities);
     factory = new McpServerFactory(
       prisma,
       abilities,
@@ -128,10 +134,9 @@ describe('MCP tools (PostgreSQL)', () => {
       new EventBatchService(prisma, abilities, events, bulk),
       new EventSeriesService(prisma, abilities, events, bulk),
       new CycleService(prisma, abilities),
-      new EquipmentService(prisma),
-      metrics,
+      new MetricService(prisma, abilities),
       new TrainingLoadService(prisma, abilities),
-      new TrainingZoneService(prisma, abilities, metrics),
+      new TrainingZoneService(prisma, abilities),
       new RecordService(prisma, abilities),
       new StatisticsService(
         prisma,
@@ -154,6 +159,7 @@ describe('MCP tools (PostgreSQL)', () => {
       new EventCommentService(prisma, abilities, messages),
       threads,
       messages,
+      new EquipmentService(prisma),
       new ConfigService({
         JWT_SECRET_KEY: 'in...32ch',
       }) as unknown as ConfigService<ApiEnvSchemaType, true>,
@@ -239,17 +245,22 @@ describe('MCP tools (PostgreSQL)', () => {
           'copy_sessions_to_athletes',
           'repeat_session',
           'delete_sessions',
+          'link_activity',
+          'unlink_activity',
           'delete_activity',
+          'update_activity',
+          'set_activity_equipment',
+          'create_equipment',
+          'update_equipment',
           'create_period',
           'update_period',
           'delete_period',
           'log_metrics',
-          'set_ftp',
           'update_training_zone',
+          'set_training_zones',
+          'apply_zone_model',
           'save_coach_note',
           'send_message',
-          'create_equipment',
-          'set_activity_equipment',
         ].includes(tool.name),
       );
       // ChatGPT's app review requires every tool to say whether it destroys data
@@ -381,6 +392,14 @@ describe('MCP tools (PostgreSQL)', () => {
     expect(
       errorOf(await call('delete_activity', { eventIds: [session.eventId] })),
     ).toMatch(/delete_sessions/);
+    expect(
+      errorOf(
+        await call('update_activity', {
+          eventId: session.eventId,
+          name: 'Run',
+        }),
+      ),
+    ).toMatch(/update_session/);
   });
 
   it('refuses a coach deleting an athlete recorded activity', async () => {
@@ -405,11 +424,718 @@ describe('MCP tools (PostgreSQL)', () => {
     ).not.toBeNull();
   });
 
-  it('keeps delete_activity away from the health-free client', async () => {
+  describe('gear', () => {
+    const coach = {
+      userId: COACH_USER_ID,
+      email: 'coach@example.com',
+      athlete: { athleteId: COACH_ATHLETE_ID },
+      coachAthletes: [{ athleteId: DELETED_ATHLETE_ID }],
+    } as AuthUser;
+
+    type Gear = {
+      equipmentId: number;
+      name: string;
+      isDefault: boolean;
+      retired: boolean;
+      totalKm: number;
+      periodKm?: number;
+      periodActivities?: number;
+    };
+
+    async function bike(
+      call: (
+        name: string,
+        args: Record<string, unknown>,
+      ) => Promise<ToolResult>,
+      name: string,
+      extra: Record<string, unknown> = {},
+    ) {
+      return data<{ equipment: Gear }>(
+        await call('create_equipment', {
+          name,
+          type: 'BIKE',
+          sports: ['CYCLING'],
+          ...extra,
+        }),
+      ).equipment;
+    }
+
+    async function ride(
+      externalId: string,
+      start: string,
+      equipmentId?: number,
+      athleteId = DELETED_ATHLETE_ID,
+    ) {
+      const base = activityData(externalId, externalId);
+      return prisma.event.create({
+        data: {
+          ...base,
+          athleteId,
+          startDate: new Date(start),
+          endDate: new Date(new Date(start).getTime() + 3600_000),
+          activity: { create: { ...base.activity.create, equipmentId } },
+        },
+      });
+    }
+
+    const gearOf = async (eventId: number) =>
+      (await prisma.eventActivity.findFirst({ where: { eventId } }))
+        ?.equipmentId;
+
+    it('edits a recorded activity and reprocesses a changed sport', async () => {
+      const { call } = await connect(athlete);
+      const { equipmentId } = await bike(call, 'Gravel bike');
+      const { eventId } = await ride('change-sport', '2026-10-12T10:00:00Z');
+      const changes = {
+        name: 'Forest tracks',
+        sport: 'GRAVEL_RIDE',
+        rpe: 8,
+        description: 'Loose gravel',
+        equipmentId,
+      };
+      const result = data(
+        await call('update_activity', { eventId, ...changes }),
+      );
+      expect(result.activity).toMatchObject({ eventId, ...changes });
+      const stored = await prisma.eventActivity.findFirstOrThrow({
+        where: { eventId },
+      });
+      expect(stored.rpe).toBeCloseTo(0.8);
+      expect(addActivityProcessingJob).toHaveBeenCalledWith(
+        stored.eventActivityId,
+        eventId,
+        true,
+      );
+      const detached = data(
+        await call('update_activity', { eventId, equipmentId: null }),
+      );
+      expect(detached.activity).toMatchObject({
+        name: changes.name,
+        rpe: 8,
+        description: changes.description,
+      });
+      expect(await gearOf(eventId)).toBeNull();
+    });
+
+    it('rejects invalid effort, foreign activities and foreign gear', async () => {
+      const { call } = await connect(athlete);
+      const coachBike = await prisma.equipment.create({
+        data: {
+          name: 'Coach bike',
+          type: 'BIKE',
+          sports: ['CYCLING'],
+          athleteId: COACH_ATHLETE_ID,
+        },
+      });
+      const { eventId } = await ride('own', '2026-10-12T10:00:00Z');
+      const foreign = await ride(
+        'foreign',
+        '2026-10-12T10:00:00Z',
+        undefined,
+        STRANGER_ATHLETE_ID,
+      );
+      errorOf(await call('update_activity', { eventId, rpe: 11 }));
+      errorOf(
+        await call('update_activity', {
+          eventId,
+          equipmentId: coachBike.equipmentId,
+          name: 'Wrong bike',
+        }),
+      );
+      errorOf(
+        await call('update_activity', {
+          eventId: foreign.eventId,
+          name: 'Forbidden',
+        }),
+      );
+      expect(await gearOf(eventId)).toBeNull();
+      expect(
+        data(await call('update_activity', { eventId, rpe: 7 })).activity,
+      ).toMatchObject({ name: 'own', rpe: 7 });
+    });
+
+    it("refuses a coach editing an athlete's recorded activity or its gear", async () => {
+      const { call } = await connect(coach);
+      const coachBike = await bike(call, 'Coach bike');
+      const { eventId } = await ride('coached', '2026-10-12T10:00:00Z');
+
+      // CASL lets a coach manage an athlete's events; recorded activities are
+      // the athlete's history, so the tools refuse the coach explicitly
+      expect(
+        errorOf(
+          await call('update_activity', {
+            eventId,
+            rpe: 7,
+            description: 'Edited by the coach',
+          }),
+        ),
+      ).toMatch(/not one of your own/);
+      const result = data<{ updated: number[]; failed: { eventId: number }[] }>(
+        await call('set_activity_equipment', {
+          equipmentId: coachBike.equipmentId,
+          eventIds: [eventId],
+        }),
+      );
+      expect(result).toMatchObject({ updated: [], failed: [{ eventId }] });
+      const stored = await prisma.eventActivity.findFirstOrThrow({
+        where: { eventId },
+      });
+      expect(stored).toMatchObject({
+        rpe: null,
+        description: '',
+        equipmentId: null,
+      });
+    });
+
+    it('gives the km of each bike over a period and in total', async () => {
+      const { call } = await connect(athlete);
+      const road = await bike(call, 'Road bike');
+      const gravel = await bike(call, 'Gravel bike');
+      await ride('last-year', '2025-12-31T10:00:00.000Z', road.equipmentId);
+      await ride('this-year-1', '2026-03-01T10:00:00.000Z', road.equipmentId);
+      await ride('this-year-2', '2026-06-01T10:00:00.000Z', road.equipmentId);
+      await ride('this-year-3', '2026-07-01T10:00:00.000Z', gravel.equipmentId);
+      // 23:30 UTC on Dec 31 is already Jan 1 in Paris: this year
+      await ride(
+        'paris-new-year',
+        '2025-12-31T23:30:00.000Z',
+        gravel.equipmentId,
+      );
+
+      const listed = data<{ from: string; to: string; equipment: Gear[] }>(
+        await call('list_equipment', { from: '2026-01-01', to: '2026-12-31' }),
+      );
+      expect(listed).toMatchObject({ from: '2026-01-01', to: '2026-12-31' });
+      const byName = Object.fromEntries(
+        listed.equipment.map((item) => [item.name, item]),
+      );
+      expect(byName['Road bike']).toMatchObject({
+        totalKm: 90,
+        periodKm: 60,
+        periodActivities: 2,
+      });
+      expect(byName['Gravel bike']).toMatchObject({
+        totalKm: 60,
+        periodKm: 60,
+        periodActivities: 2,
+      });
+
+      const total = data<{ equipment: Gear[] }>(await call('list_equipment'));
+      expect(total.equipment[0].periodKm).toBeUndefined();
+    });
+
+    it('keeps one default per sport', async () => {
+      const { call } = await connect(athlete);
+      const road = await bike(call, 'Road bike', { isDefault: true });
+      const gravel = await bike(call, 'Gravel bike', { isDefault: true });
+      const isDefault = async (equipmentId: number) =>
+        (await prisma.equipment.findUnique({ where: { equipmentId } }))
+          ?.isDefault;
+      expect(await isDefault(road.equipmentId)).toBe(false);
+      expect(await isDefault(gravel.equipmentId)).toBe(true);
+
+      const updated = data<{ equipment: Gear }>(
+        await call('update_equipment', {
+          equipmentId: road.equipmentId,
+          isDefault: true,
+        }),
+      ).equipment;
+      expect(updated.isDefault).toBe(true);
+      expect(await isDefault(gravel.equipmentId)).toBe(false);
+
+      const other = await bike(call, 'Other', {
+        sports: ['GRAVEL_RIDE'],
+        isDefault: true,
+      });
+      data(
+        await call('update_equipment', {
+          equipmentId: road.equipmentId,
+          sports: ['GRAVEL_RIDE'],
+        }),
+      );
+      expect(await isDefault(other.equipmentId)).toBe(false);
+    });
+
+    it('never attaches retired gear to a new activity', async () => {
+      const { call } = await connect(athlete);
+      const old = await bike(call, 'Old bike', { isDefault: true });
+      const retired = data<{ equipment: Gear }>(
+        await call('update_equipment', {
+          equipmentId: old.equipmentId,
+          retired: true,
+        }),
+      ).equipment;
+      expect(retired).toMatchObject({ retired: true, isDefault: false });
+
+      const event = await ride('after-retirement', '2026-12-05T10:00:00.000Z');
+      const activity = await prisma.eventActivity.findFirstOrThrow({
+        where: { eventId: event.eventId },
+      });
+      await new EquipmentProcessor(prisma).run({
+        eventActivityId: activity.eventActivityId,
+        eventId: event.eventId,
+      });
+      expect(await gearOf(event.eventId)).toBeNull();
+      expect(
+        errorOf(
+          await call('update_equipment', {
+            equipmentId: old.equipmentId,
+            retired: true,
+            isDefault: true,
+          }),
+        ),
+      ).toMatch(/cannot be the default/);
+    });
+
+    it('sets the gear of many activities, reporting the ones it cannot reach', async () => {
+      const { call } = await connect(athlete);
+      const gravel = await bike(call, 'Gravel bike');
+      const first = await ride('ride-1', '2026-12-01T10:00:00.000Z');
+      const second = await ride('ride-2', '2026-12-02T10:00:00.000Z');
+      const foreign = await ride(
+        'stranger-ride',
+        '2026-12-02T10:00:00.000Z',
+        undefined,
+        STRANGER_ATHLETE_ID,
+      );
+
+      const result = data<{
+        updated: number[];
+        failed: { eventId: number; reason: string }[];
+      }>(
+        await call('set_activity_equipment', {
+          equipmentId: gravel.equipmentId,
+          eventIds: [first.eventId, foreign.eventId, second.eventId],
+        }),
+      );
+      expect(result.updated).toEqual([first.eventId, second.eventId]);
+      expect(result.failed).toEqual([
+        { eventId: foreign.eventId, reason: expect.any(String) },
+      ]);
+      expect(await gearOf(first.eventId)).toBe(gravel.equipmentId);
+      expect(await gearOf(foreign.eventId)).toBeNull();
+
+      data(
+        await call('set_activity_equipment', {
+          equipmentId: null,
+          eventIds: [first.eventId],
+        }),
+      );
+      expect(await gearOf(first.eventId)).toBeNull();
+    });
+
+    it("keeps a coach to their own gear, never a coached athlete's", async () => {
+      await prisma.equipment.create({
+        data: {
+          name: 'Athlete shoes',
+          type: 'SHOE',
+          sports: ['RUNNING'],
+          athleteId: DELETED_ATHLETE_ID,
+        },
+      });
+      const { call } = await connect(coach);
+      const created = data<{ athleteId: number; equipment: Gear }>(
+        await call('create_equipment', {
+          name: 'Race shoes',
+          type: 'SHOE',
+          sports: ['RUNNING'],
+        }),
+      );
+      expect(created.athleteId).toBe(COACH_ATHLETE_ID);
+      const listed = data<{ athleteId: number; equipment: Gear[] }>(
+        await call('list_equipment'),
+      );
+      expect(listed.athleteId).toBe(COACH_ATHLETE_ID);
+      expect(listed.equipment.map((item) => item.name)).toEqual(['Race shoes']);
+    });
+
+    it("refuses a stranger's gear", async () => {
+      const stranger = await prisma.equipment.create({
+        data: {
+          name: 'Their bike',
+          type: 'BIKE',
+          sports: ['CYCLING'],
+          athleteId: STRANGER_ATHLETE_ID,
+        },
+      });
+      const { call } = await connect(athlete);
+      expect(
+        data<{ equipment: Gear[] }>(await call('list_equipment')).equipment,
+      ).not.toContainEqual(expect.objectContaining({ name: 'Their bike' }));
+      expect(
+        errorOf(
+          await call('update_equipment', {
+            equipmentId: stranger.equipmentId,
+            name: 'Mine now',
+          }),
+        ),
+      ).toMatch(/not found/);
+      const event = await ride('own-ride', '2026-12-01T10:00:00.000Z');
+      expect(
+        errorOf(
+          await call('set_activity_equipment', {
+            equipmentId: stranger.equipmentId,
+            eventIds: [event.eventId],
+          }),
+        ),
+      ).toMatch(/not found/);
+      expect(
+        (
+          await prisma.equipment.findUniqueOrThrow({
+            where: { equipmentId: stranger.equipmentId },
+          })
+        ).name,
+      ).toBe('Their bike');
+    });
+  });
+
+  it('keeps activity edits and gear away from the health-free client', async () => {
     const { client } = await connect(athlete, ['read', 'write'], 'chatgpt');
     const names = (await client.listTools()).tools.map((tool) => tool.name);
-    expect(names).not.toContain('delete_activity');
+    for (const name of [
+      'delete_activity',
+      'update_activity',
+      'set_activity_equipment',
+      'list_equipment',
+      'create_equipment',
+      'update_equipment',
+    ]) {
+      expect(names).not.toContain(name);
+    }
     expect(names).toContain('delete_sessions');
+  });
+
+  it('keeps the health-free client on the single-zone tool', async () => {
+    const names = async (client: McpClientCategory) =>
+      (
+        await (
+          await connect(athlete, ['read', 'write'], client)
+        ).client.listTools()
+      ).tools.map((tool) => tool.name);
+    const chatgpt = await names('chatgpt');
+    expect(chatgpt).toContain('update_training_zone');
+    expect(chatgpt).not.toContain('set_training_zones');
+    expect(chatgpt).not.toContain('apply_zone_model');
+    const claude = await names('claude');
+    expect(claude).not.toContain('update_training_zone');
+    expect(claude).toEqual(
+      expect.arrayContaining(['set_training_zones', 'apply_zone_model']),
+    );
+
+    const { call } = await connect(athlete, ['read', 'write'], 'chatgpt');
+    expect(
+      data(
+        await call('update_training_zone', {
+          zoneId: 2201,
+          min: 105,
+          max: 135,
+        }),
+      ),
+    ).toEqual({
+      zoneId: 2201,
+      type: 'HEARTRATE',
+      name: 'Z1',
+      min: 105,
+      max: 135,
+    });
+    expect(
+      errorOf(
+        await call('update_training_zone', { zoneId: 2203, min: 1, max: 2 }),
+      ),
+    ).toContain('not found');
+  });
+
+  /**
+   * A planned strength session on the ride's day, by default of the athlete
+   * this suite connects as. DELETED_ATHLETE_ID is the shared integration
+   * fixture, named after the account deletion test it was written for:
+   * nothing is deleted here
+   */
+  const strengthSession = (name: string, athleteId = DELETED_ATHLETE_ID) =>
+    prisma.event.create({
+      data: {
+        athleteId,
+        name,
+        startDate: new Date('2026-12-01T06:00:00.000Z'),
+        endDate: new Date('2026-12-01T07:00:00.000Z'),
+        type: 'TRAINING',
+        training: { create: { sport: 'STRENGTH', goalDuration: 3600 } },
+      },
+    });
+  const linkedActivityOf = async (sessionId: number) =>
+    (
+      await prisma.eventTraining.findUnique({
+        where: { eventId: sessionId },
+        select: { relatedActivity: { select: { eventId: true } } },
+      })
+    )?.relatedActivity?.eventId ?? null;
+
+  it('links an activity of another sport to a session, moves it and unlinks it', async () => {
+    const { call } = await connect(athlete);
+    const strength = await strengthSession('Strength');
+    // The automatic match wants the same sport: a cycling activity stays
+    // apart from a strength session
+    const ride = await prisma.event.create({
+      data: activityData('Cross-training', 'mcp-int-spec-link'),
+    });
+
+    const linked = data<{ items: Record<string, unknown>[] }>(
+      await call('link_activity', {
+        sessionId: strength.eventId,
+        activityId: ride.eventId,
+      }),
+    );
+    expect(linked.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          eventId: strength.eventId,
+          status: 'done',
+          doneActivityId: ride.eventId,
+        }),
+        expect.objectContaining({
+          eventId: ride.eventId,
+          plannedSessionId: strength.eventId,
+        }),
+      ]),
+    );
+
+    // An activity belongs to one session: linking it elsewhere moves it
+    const other = await strengthSession('Core');
+    expect(
+      data(
+        await call('link_activity', {
+          sessionId: other.eventId,
+          activityId: ride.eventId,
+        }),
+      ),
+    ).toMatchObject({ movedFromSessionId: strength.eventId });
+    expect(await linkedActivityOf(strength.eventId)).toBeNull();
+    expect(await linkedActivityOf(other.eventId)).toBe(ride.eventId);
+
+    expect(
+      data(await call('unlink_activity', { sessionId: other.eventId })),
+    ).toMatchObject({ unlinkedActivityId: ride.eventId });
+    expect(await linkedActivityOf(other.eventId)).toBeNull();
+    expect(
+      await prisma.event.findUnique({ where: { eventId: ride.eventId } }),
+    ).not.toBeNull();
+  });
+
+  it("refuses to link another athlete's activity, or a note", async () => {
+    const { call } = await connect(athlete);
+    const strength = await strengthSession('Strength');
+    const theirs = await prisma.event.create({
+      data: {
+        ...activityData('Their ride', 'mcp-int-spec-link-stranger'),
+        athleteId: STRANGER_ATHLETE_ID,
+      },
+    });
+    expect(
+      errorOf(
+        await call('link_activity', {
+          sessionId: strength.eventId,
+          activityId: theirs.eventId,
+        }),
+      ),
+    ).toMatch(/not found/);
+    // Nor to a session of an athlete they do not reach
+    const theirSession = await strengthSession('Theirs', STRANGER_ATHLETE_ID);
+    expect(
+      errorOf(
+        await call('link_activity', {
+          sessionId: theirSession.eventId,
+          activityId: theirs.eventId,
+        }),
+      ),
+    ).toMatch(/not found/);
+    expect(await linkedActivityOf(theirSession.eventId)).toBeNull();
+
+    const note = await prisma.event.create({
+      data: {
+        athleteId: DELETED_ATHLETE_ID,
+        name: 'Note',
+        startDate: new Date('2026-12-01T06:00:00.000Z'),
+        endDate: new Date('2026-12-01T07:00:00.000Z'),
+        type: 'NOTE',
+        note: { create: { description: 'Rest' } },
+      },
+    });
+    const ride = await prisma.event.create({
+      data: activityData('Ride', 'mcp-int-spec-link-note'),
+    });
+    expect(
+      errorOf(
+        await call('link_activity', {
+          sessionId: note.eventId,
+          activityId: ride.eventId,
+        }),
+      ),
+    ).toMatch(/not a planned session or race/);
+  });
+
+  it("lets a coach link their athlete's activity, as in the calendar", async () => {
+    const coach = {
+      userId: COACH_USER_ID,
+      email: 'coach@example.com',
+      athlete: { athleteId: COACH_ATHLETE_ID },
+      coachAthletes: [{ athleteId: DELETED_ATHLETE_ID }],
+    } as AuthUser;
+    const { call } = await connect(coach);
+    const strength = await strengthSession('Strength');
+    const ride = await prisma.event.create({
+      data: activityData('Coached cross-training', 'mcp-int-spec-link-coach'),
+    });
+
+    data(
+      await call('link_activity', {
+        sessionId: strength.eventId,
+        activityId: ride.eventId,
+      }),
+    );
+    expect(await linkedActivityOf(strength.eventId)).toBe(ride.eventId);
+  });
+
+  it("replaces a session's activity, and unlinks twice without harm", async () => {
+    const { call } = await connect(athlete);
+    const strength = await strengthSession('Strength');
+    const first = await prisma.event.create({
+      data: activityData('First', 'mcp-int-spec-link-first'),
+    });
+    const second = await prisma.event.create({
+      data: activityData('Second', 'mcp-int-spec-link-second'),
+    });
+    data(
+      await call('link_activity', {
+        sessionId: strength.eventId,
+        activityId: first.eventId,
+      }),
+    );
+
+    // A session holds one activity: the one linked before is let go
+    const replaced = data<{
+      items: Record<string, unknown>[];
+      unlinkedActivityId?: number;
+    }>(
+      await call('link_activity', {
+        sessionId: strength.eventId,
+        activityId: second.eventId,
+      }),
+    );
+    expect(replaced.unlinkedActivityId).toBe(first.eventId);
+    const dropped = replaced.items.find(
+      (item) => item.eventId === first.eventId,
+    );
+    expect(dropped).toBeDefined();
+    expect(dropped?.plannedSessionId).toBeUndefined();
+    expect(await linkedActivityOf(strength.eventId)).toBe(second.eventId);
+
+    // Linking the same pair again changes nothing and reports no move
+    const again = data(
+      await call('link_activity', {
+        sessionId: strength.eventId,
+        activityId: second.eventId,
+      }),
+    );
+    expect(again.movedFromSessionId).toBeUndefined();
+    expect(again.unlinkedActivityId).toBeUndefined();
+
+    expect(
+      data(await call('unlink_activity', { sessionId: strength.eventId })),
+    ).toMatchObject({ unlinkedActivityId: second.eventId });
+    const twice = data<{
+      items: Record<string, unknown>[];
+      unlinkedActivityId?: number;
+    }>(await call('unlink_activity', { sessionId: strength.eventId }));
+    expect(twice.unlinkedActivityId).toBeUndefined();
+    expect(twice.items).toEqual([
+      expect.objectContaining({ eventId: strength.eventId }),
+    ]);
+    expect(await linkedActivityOf(strength.eventId)).toBeNull();
+  });
+
+  it('links the activity of a race', async () => {
+    const { call } = await connect(athlete);
+    const race = await prisma.event.create({
+      data: {
+        athleteId: DELETED_ATHLETE_ID,
+        name: 'Gran fondo',
+        startDate: new Date('2026-12-01T06:00:00.000Z'),
+        endDate: new Date('2026-12-01T12:00:00.000Z'),
+        type: 'COMPETITION',
+        competition: { create: { sport: 'CYCLING' } },
+      },
+    });
+    const ride = await prisma.event.create({
+      data: activityData('Race ride', 'mcp-int-spec-link-race'),
+    });
+
+    data(
+      await call('link_activity', {
+        sessionId: race.eventId,
+        activityId: ride.eventId,
+      }),
+    );
+    const linkedRace = await prisma.eventCompetition.findUnique({
+      where: { eventId: race.eventId },
+      select: { relatedActivity: { select: { eventId: true } } },
+    });
+    expect(linkedRace?.relatedActivity?.eventId).toBe(ride.eventId);
+
+    expect(
+      data(await call('unlink_activity', { sessionId: race.eventId })),
+    ).toMatchObject({ unlinkedActivityId: ride.eventId });
+  });
+
+  it("never mixes one coached athlete's activity with another's session", async () => {
+    // The fixture's athlete also coaches COACH_ATHLETE_ID: both calendars
+    // are theirs to change, but not to cross
+    const { call } = await connect(athlete);
+    const strength = await strengthSession('Strength');
+    const coachedRide = await prisma.event.create({
+      data: {
+        ...activityData('Coached ride', 'mcp-int-spec-link-cross'),
+        athleteId: COACH_ATHLETE_ID,
+      },
+    });
+
+    expect(
+      errorOf(
+        await call('link_activity', {
+          sessionId: strength.eventId,
+          activityId: coachedRide.eventId,
+        }),
+      ),
+    ).toMatch(/not found among your activities/);
+    expect(await linkedActivityOf(strength.eventId)).toBeNull();
+  });
+
+  it('points out swapped ids', async () => {
+    const { call } = await connect(athlete);
+    const strength = await strengthSession('Strength');
+    const ride = await prisma.event.create({
+      data: activityData('Ride', 'mcp-int-spec-link-swapped'),
+    });
+
+    expect(
+      errorOf(
+        await call('link_activity', {
+          sessionId: ride.eventId,
+          activityId: strength.eventId,
+        }),
+      ),
+    ).toMatch(
+      /is a recorded activity: link_activity takes the eventId of the planned session/,
+    );
+    expect(
+      errorOf(await call('unlink_activity', { sessionId: ride.eventId })),
+    ).toMatch(/is a recorded activity/);
+  });
+
+  it('keeps link_activity away from the health-free client', async () => {
+    const { client } = await connect(athlete, ['read', 'write'], 'chatgpt');
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).not.toContain('link_activity');
+    expect(names).not.toContain('unlink_activity');
   });
 
   it('plans sessions at local times, with their structured workouts', async () => {
@@ -740,9 +1466,24 @@ describe('MCP tools (PostgreSQL)', () => {
     ).toContain('not found');
     expect(
       errorOf(
-        await call('update_training_zone', { zoneId: 2203, min: 1, max: 2 }),
+        await call('apply_zone_model', {
+          athleteId: STRANGER_ATHLETE_ID,
+          sport: 'RUNNING',
+          metric: 'HR_THRESHOLD',
+          threshold: 172,
+        }),
       ),
-    ).toContain('not found');
+    ).toContain('No access');
+    expect(
+      errorOf(
+        await call('set_training_zones', {
+          athleteId: STRANGER_ATHLETE_ID,
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: [{ min: 1, max: 2 }],
+        }),
+      ),
+    ).toContain('No access');
   });
 
   it("copies a coach's sessions to their athletes, saying what each lacks", async () => {
@@ -820,102 +1561,6 @@ describe('MCP tools (PostgreSQL)', () => {
         where: { eventId: { in: [3001, 3002, 3005] } },
       }),
     ).toBe(3);
-  });
-
-  it('creates equipment, keeps one default per type and sport, and attaches them to an activity', async () => {
-    type EquipmentTool = {
-      equipmentId: number;
-      name: string;
-      type: string;
-      sports: string[];
-      isDefault: boolean;
-      totalDistance: number;
-    };
-    const { call } = await connect(athlete);
-    const chain = data<EquipmentTool>(
-      await call('create_equipment', {
-        name: 'Trainer chain',
-        type: 'CHAIN',
-        sports: ['VIRTUAL_RIDE'],
-        isDefault: true,
-      }),
-    );
-    expect(chain).toMatchObject({
-      name: 'Trainer chain',
-      type: 'CHAIN',
-      sports: ['VIRTUAL_RIDE'],
-      isDefault: true,
-      totalDistance: 0,
-    });
-
-    // A second default chain on the same sport takes the slot…
-    const rival = data<EquipmentTool>(
-      await call('create_equipment', {
-        name: 'Another trainer chain',
-        type: 'CHAIN',
-        sports: ['VIRTUAL_RIDE'],
-        isDefault: true,
-      }),
-    );
-    // …but a default bike leaves the chain default alone: one per type
-    const bike = data<EquipmentTool>(
-      await call('create_equipment', {
-        name: 'Trainer bike',
-        type: 'BIKE',
-        sports: ['VIRTUAL_RIDE'],
-        isDefault: true,
-      }),
-    );
-    const inventory = data<{ equipment: EquipmentTool[] }>(
-      await call('list_equipment', {}),
-    );
-    const byId = new Map(inventory.equipment.map((e) => [e.equipmentId, e]));
-    expect(byId.get(chain.equipmentId)?.isDefault).toBe(false);
-    expect(byId.get(rival.equipmentId)?.isDefault).toBe(true);
-    expect(byId.get(bike.equipmentId)?.isDefault).toBe(true);
-
-    // Attach the bike and the chain to the recorded activity (event 3002)
-    const attached = data<{
-      assigned: { equipmentId: number; name: string; type: string }[];
-    }>(
-      await call('set_activity_equipment', {
-        eventId: 3002,
-        equipmentIds: [bike.equipmentId, rival.equipmentId],
-      }),
-    );
-    expect(attached.assigned).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: 'Trainer bike' }),
-        expect.objectContaining({ name: 'Another trainer chain' }),
-      ]),
-    );
-    // The activity distance now adds up to each of them
-    const after = data<{ equipment: EquipmentTool[] }>(
-      await call('list_equipment', {}),
-    );
-    for (const id of [bike.equipmentId, rival.equipmentId]) {
-      expect(
-        after.equipment.find((e) => e.equipmentId === id)?.totalDistance,
-      ).toBe(10000);
-    }
-
-    // An equipment nobody owns is refused, and only activities carry equipment
-    expect(
-      errorOf(
-        await call('set_activity_equipment', {
-          eventId: 3002,
-          equipmentIds: [99999],
-        }),
-      ),
-    ).toContain('does not belong');
-    expect(
-      errorOf(
-        await call('set_activity_equipment', {
-          eventId: 3001,
-          equipmentIds: [bike.equipmentId],
-        }),
-      ),
-    ).toContain('not an activity');
   });
 
   it('moves, repeats and edits a session and the following ones', async () => {
@@ -2122,146 +2767,6 @@ describe('MCP tools (PostgreSQL)', () => {
     ).toContain('in the future');
   });
 
-  /** Five power zones for the athlete, with obviously wrong bounds */
-  async function seedPowerZones(
-    ids: number[],
-    sports: ('CYCLING' | 'RUNNING')[],
-  ) {
-    for (const [i, trainingZoneId] of ids.entries()) {
-      await prisma.trainingZone.create({
-        data: {
-          trainingZoneId,
-          name: `Zone ${trainingZoneId}`,
-          description: '',
-          index: i,
-          type: 'POWER',
-          color: '#000',
-          athleteId: DELETED_ATHLETE_ID,
-          values: {
-            create: [{ min: 0, max: 1000 + trainingZoneId, sports }],
-          },
-        },
-      });
-    }
-  }
-
-  it('sets an FTP and rescales the power zones in one go', async () => {
-    // The canonical five zones, each carrying a bike value and a run value
-    await seedPowerZones([2210, 2211, 2212, 2213, 2214], ['CYCLING']);
-    for (const trainingZoneId of [2210, 2211, 2212, 2213, 2214]) {
-      await prisma.trainingZoneValue.create({
-        data: {
-          trainingZoneId,
-          min: 0,
-          max: 500 + trainingZoneId,
-          sports: ['RUNNING'],
-        },
-      });
-    }
-    await prisma.athleteMetric.create({
-      data: {
-        athleteId: DELETED_ATHLETE_ID,
-        type: 'FTP_CYCLING',
-        date: new Date('2026-06-01T00:00:00Z'),
-        value: 240,
-      },
-    });
-    const { call } = await connect(athlete);
-    const result = data<{
-      applied: boolean;
-      previousFtp: number | null;
-      zones: { zoneId: number; name: string; min: number; max: number }[];
-    }>(await call('set_ftp', { value: 252, notes: '20-min test' }));
-    expect(result.applied).toBe(true);
-    expect(result.previousFtp).toBe(240);
-    // The canonical five zones at 252 W
-    expect(result.zones).toEqual([
-      { zoneId: 2210, name: 'Zone 2210', min: 0, max: 138 },
-      { zoneId: 2211, name: 'Zone 2211', min: 139, max: 188 },
-      { zoneId: 2212, name: 'Zone 2212', min: 189, max: 226 },
-      { zoneId: 2213, name: 'Zone 2213', min: 227, max: 264 },
-      { zoneId: 2214, name: 'Zone 2214', min: 265, max: 378 },
-    ]);
-    // The metric is logged, with its notes as the audit trail
-    const metric = await prisma.athleteMetric.findFirst({
-      where: { athleteId: DELETED_ATHLETE_ID, type: 'FTP_CYCLING' },
-      orderBy: { date: 'desc' },
-    });
-    expect(metric).toMatchObject({ value: 252, notes: '20-min test' });
-    // The run values of the same zones, and the heart-rate zones, are
-    // untouched
-    const runValues = await prisma.trainingZoneValue.findMany({
-      where: {
-        trainingZoneId: { in: [2210, 2211, 2212, 2213, 2214] },
-        sports: { has: 'RUNNING' },
-      },
-      orderBy: { trainingZoneValueId: 'asc' },
-    });
-    expect(runValues.map((value) => value.max)).toEqual([
-      500 + 2210,
-      500 + 2211,
-      500 + 2212,
-      500 + 2213,
-      500 + 2214,
-    ]);
-    const hr = await prisma.trainingZoneValue.findFirst({
-      where: { trainingZoneId: 2201 },
-    });
-    expect(hr).toMatchObject({ min: 100, max: 130 });
-  });
-
-  it('proposes the modelled FTP without writing anything', async () => {
-    // A 20-minute effort from three weeks ago: 275 W × 0.95. Event 3003 has
-    // no activity yet, and an event carries at most one
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO event_activity (event_activity_id, event_id, equipment_id, distance, elevation_gain, external_id, average_speed, max_speed, moving_time, sport) VALUES (3502, 3003, 2101, 10000, 0, 'garmin-2', 5, 8, 1200, 'CYCLING')`,
-    );
-    const effortDate = new Date(Date.now() - 20 * 24 * 60 * 60 * 1000);
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO record (distance, duration, date, athlete_id, event_activity_id, type, value, updated_at) VALUES (NULL, 1200, $1, 2001, 3502, 'POWER', 275, now())`,
-      effortDate,
-    );
-    const { call } = await connect(athlete);
-    const result = data<{
-      applied: boolean;
-      previousFtp: number | null;
-      modeled: {
-        value: number;
-        duration: number;
-        factor: number;
-      } | null;
-    }>(await call('set_ftp', {}));
-    expect(result.applied).toBe(false);
-    expect(result.previousFtp).toBeNull();
-    expect(result.modeled).toMatchObject({
-      value: 261,
-      duration: 1200,
-      factor: 0.95,
-    });
-    // Nothing written
-    expect(
-      await prisma.athleteMetric.count({
-        where: { athleteId: DELETED_ATHLETE_ID, type: 'FTP_CYCLING' },
-      }),
-    ).toBe(0);
-  });
-
-  it('refuses when the power zones are not the canonical five', async () => {
-    await seedPowerZones([2210, 2211, 2212, 2213], ['CYCLING']);
-    const { call } = await connect(athlete);
-    expect(errorOf(await call('set_ftp', { value: 252 }))).toContain(
-      'five-zone model',
-    );
-  });
-
-  it('refuses an FTP for a sport without power zones', async () => {
-    await seedPowerZones([2210, 2211, 2212, 2213, 2214], ['CYCLING']);
-    const { call } = await connect(athlete);
-    expect(
-      errorOf(await call('set_ftp', { value: 252, sport: 'running' })),
-    ).toContain('none for running');
-  });
-
   it("reads the questionnaires' answers its user may read", async () => {
     const span = { from: '2026-01-01', to: '2026-01-31' };
     // The athlete reads what they answered to their coach
@@ -2580,6 +3085,432 @@ describe('MCP tools (PostgreSQL)', () => {
           }),
         ),
       ).toContain('By year, at most 20 years');
+    });
+  });
+
+  describe('training zone sets', () => {
+    type ZoneSet = {
+      sports: string[];
+      zones: {
+        zoneId: number;
+        name: string;
+        min: number | string;
+        max: number | string;
+      }[];
+      trimmed: { zoneIds: number[]; sports: string[] }[];
+      removed: { zoneCount: number; sports: string[] }[];
+    };
+    const ladder = (count: number, from: number, step: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        min: from + i * step,
+        max: from + (i + 1) * step,
+      }));
+    const rowsOf = (type: 'HEARTRATE' | 'POWER' | 'PACE') =>
+      prisma.trainingZone.findMany({
+        where: { athleteId: DELETED_ATHLETE_ID, type },
+        include: { values: true },
+        orderBy: { index: 'asc' },
+      });
+
+    it('applies separate run and bike thresholds concurrently', async () => {
+      const { call } = await connect(athlete);
+      const apply = (sport: string, threshold: number) =>
+        call('apply_zone_model', {
+          sport,
+          metric: 'HR_THRESHOLD',
+          threshold,
+          model: 'friel',
+        });
+      const [run, bike] = await Promise.all([
+        apply('RUNNING', 172),
+        apply('CYCLING', 165),
+      ]);
+      expect(data<ZoneSet>(run).zones[1].min).toBe(146);
+      expect(data<ZoneSet>(bike).zones[1].min).toBe(134);
+      expect(data<ZoneSet>(run).zones[4]).toMatchObject({
+        name: 'Zone 5a',
+        min: 172,
+      });
+      const rows = await rowsOf('HEARTRATE');
+      expect(
+        rows.filter((row) => row.values[0].sports.includes('RUNNING')),
+      ).toHaveLength(7);
+      expect(
+        rows.filter((row) => row.values[0].sports.includes('CYCLING')),
+      ).toHaveLength(7);
+    });
+
+    it('uses logged FTP and threshold speed, with a five-zone option', async () => {
+      const { call } = await connect(athlete);
+      data(
+        await call('log_metrics', {
+          entries: [
+            { type: 'FTP_CYCLING', value: 285 },
+            { type: 'PACE_THRESHOLD', value: 3600 / 245 },
+          ],
+        }),
+      );
+      const power = {
+        sport: 'CYCLING',
+        metric: 'FTP_CYCLING',
+        model: 'coggan',
+      };
+      const result = data<ZoneSet>(await call('apply_zone_model', power));
+      expect(result.zones).toHaveLength(7);
+      expect(result.zones[1].min).toBe(160);
+      expect(
+        data<ZoneSet>(
+          await call('apply_zone_model', { ...power, merged: true }),
+        ).zones,
+      ).toHaveLength(5);
+      const pace = data<ZoneSet>(
+        await call('apply_zone_model', {
+          sport: 'RUNNING',
+          metric: 'PACE_THRESHOLD',
+        }),
+      );
+      expect(pace.zones[0].min).toBe('5:16');
+    });
+
+    it('supports max HR, VMA and running power and rejects incompatible models', async () => {
+      const { call } = await connect(athlete);
+      const apply = (metric: string, threshold: number, model?: string) =>
+        call('apply_zone_model', {
+          sport: 'RUNNING',
+          metric,
+          threshold,
+          model,
+        });
+      expect(data<ZoneSet>(await apply('HR_MAX', 200)).zones[5]).toMatchObject({
+        name: 'Zone 6',
+        min: 180,
+        max: 200,
+      });
+      expect(data<ZoneSet>(await apply('VMA', 15)).zones[4].max).toBe('4:00');
+      expect(
+        data<ZoneSet>(await apply('FTP_RUNNING', 300, 'vance')).zones,
+      ).toHaveLength(7);
+      expect(errorOf(await apply('FTP_RUNNING', 300, 'coggan'))).toContain(
+        'model',
+      );
+      expect(errorOf(await apply('FTP_CYCLING', 300))).toContain('sport');
+      expect(await rowsOf('POWER')).toHaveLength(7);
+    });
+
+    /** A session tomorrow whose one step targets `zoneId` */
+    const sessionOn = (
+      zoneId: number,
+      {
+        sport = 'RUNNING',
+        name = 'Tempo',
+        done = false,
+        startDate = new Date(Date.now() + 86_400_000),
+      } = {},
+    ) =>
+      prisma.event.create({
+        data: {
+          name,
+          type: 'TRAINING',
+          startDate,
+          endDate: new Date(startDate.getTime() + 3_600_000),
+          athleteId: DELETED_ATHLETE_ID,
+          training: {
+            create: {
+              sport: sport as 'RUNNING',
+              ...(done && { doneAt: new Date() }),
+              workout: {
+                create: {
+                  steps: {
+                    create: [
+                      {
+                        orderIndex: 0,
+                        stepType: 'STEADY',
+                        durationType: 'TIME',
+                        durationValue: 600,
+                        targets: {
+                          create: [
+                            {
+                              targetType: 'ZONE',
+                              targetValue: zoneId,
+                              zoneReference: { type: 'HEARTRATE', name: 'Z' },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    const targetOf = async (eventId: number) =>
+      prisma.workoutStepTarget.findFirstOrThrow({
+        where: { step: { workout: { eventTraining: { eventId } } } },
+      });
+
+    it('refuses to remove zones planned sessions target, unless forced', async () => {
+      const { call } = await connect(athlete);
+      const running = (count: number, force?: boolean) =>
+        call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(count, 120, 10),
+          ...(force && { force }),
+        });
+      const { zones } = data<ZoneSet>(await running(5));
+      const tempo = await sessionOn(zones[4].zoneId);
+      // Earlier today in Paris, not done yet: still to do
+      const parisToday = startOfZonedDay(
+        toZonedDateKey(new Date(), 'Europe/Paris'),
+        'Europe/Paris',
+      );
+      const morning = await sessionOn(zones[3].zoneId, {
+        name: 'Morning',
+        startDate: new Date(
+          Math.max(parisToday.getTime(), Date.now() - 3_600_000),
+        ),
+      });
+      // Done sessions are history: they keep whatever they targeted
+      await sessionOn(zones[3].zoneId, { name: 'Yesterday', done: true });
+
+      const refusal = errorOf(await running(3));
+      expect(refusal).toContain(`${tempo.eventId} "Tempo"`);
+      expect(refusal).toContain(`${morning.eventId} "Morning"`);
+      expect(refusal).toContain('force');
+      expect(refusal).not.toContain('Yesterday');
+      expect(
+        (await rowsOf('HEARTRATE')).filter((row) =>
+          row.values.some((value) => value.sports.join() === 'RUNNING'),
+        ),
+      ).toHaveLength(5);
+
+      const forced = data<ZoneSet & { sessionsWithoutZone: unknown[] }>(
+        await running(3, true),
+      );
+      expect(forced.zones.map((zone) => zone.zoneId)).toEqual(
+        zones.slice(0, 3).map((zone) => zone.zoneId),
+      );
+      expect(forced.sessionsWithoutZone).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ eventId: tempo.eventId, name: 'Tempo' }),
+          expect.objectContaining({ eventId: morning.eventId }),
+        ]),
+      );
+    });
+
+    it('moves the sessions of a sport to its new zones by rank', async () => {
+      const { call } = await connect(athlete);
+      const run = await sessionOn(2201);
+      const ride = await sessionOn(2201, { sport: 'CYCLING' });
+
+      const result = data<ZoneSet & { retargetedSessions: number }>(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(5, 120, 10),
+        }),
+      );
+
+      expect(result.retargetedSessions).toBe(1);
+      expect(await targetOf(run.eventId)).toMatchObject({
+        targetValue: result.zones[0].zoneId,
+        zoneReference: { type: 'HEARTRATE', name: 'Zone 1' },
+      });
+      expect(await targetOf(ride.eventId)).toMatchObject({ targetValue: 2201 });
+    });
+
+    it('preserves independent ranges sharing a row with the replaced sport', async () => {
+      const { call } = await connect(athlete);
+      await prisma.trainingZoneValue.updateMany({
+        where: { trainingZoneId: 2201 },
+        data: { sports: ['RUNNING'] },
+      });
+      const cycling = await prisma.trainingZoneValue.create({
+        data: { trainingZoneId: 2201, sports: ['CYCLING'], min: 90, max: 125 },
+      });
+      data(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(5, 120, 10),
+        }),
+      );
+      const rows = await rowsOf('HEARTRATE');
+      expect(rows.find((row) => row.trainingZoneId === 2201)?.values).toEqual([
+        cycling,
+      ]);
+      expect(rows).toHaveLength(6);
+    });
+
+    it('takes running out of an all-sports set and leaves the rest of it to the other sports', async () => {
+      const { call } = await connect(athlete);
+      const result = data<ZoneSet>(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(5, 120, 10),
+        }),
+      );
+
+      expect(result.zones.map((zone) => zone.name)).toEqual([
+        'Zone 1',
+        'Zone 2',
+        'Zone 3',
+        'Zone 4',
+        'Zone 5',
+      ]);
+      expect(result.trimmed).toEqual([
+        {
+          zoneIds: [2201],
+          sports: expect.not.arrayContaining(['RUNNING']),
+        },
+      ]);
+      const fixtureZone = await prisma.trainingZoneValue.findFirstOrThrow({
+        where: { trainingZoneId: 2201 },
+      });
+      expect(fixtureZone).toMatchObject({ min: 100, max: 130 });
+      expect(fixtureZone.sports).toContain('CYCLING');
+      expect(fixtureZone.sports).not.toContain('RUNNING');
+    });
+
+    it('replaces running HR with 7 zones and leaves the cycling set as it was', async () => {
+      const { call } = await connect(athlete);
+      data(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['CYCLING'],
+          zones: ladder(5, 110, 10),
+        }),
+      );
+      data(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(5, 120, 10),
+        }),
+      );
+      const cyclingBefore = (await rowsOf('HEARTRATE')).filter((zone) =>
+        zone.values[0].sports.includes('CYCLING'),
+      );
+
+      const result = data<ZoneSet>(
+        await call('set_training_zones', {
+          type: 'HEARTRATE',
+          sports: ['RUNNING'],
+          zones: ladder(7, 120, 8).map((zone, i) => ({
+            ...zone,
+            name: `Z${i + 1}`,
+          })),
+        }),
+      );
+
+      expect(result.zones).toHaveLength(7);
+      expect(result.zones[6]).toMatchObject({ name: 'Z7', min: 168, max: 176 });
+      expect(result.trimmed).toEqual([]);
+      const rows = await rowsOf('HEARTRATE');
+      expect(
+        rows.filter((zone) => zone.values[0].sports.includes('CYCLING')),
+      ).toEqual(cyclingBefore);
+      // Each set stays contiguous in the type's order
+      expect(rows.map((zone) => zone.index)).toEqual(
+        rows.map((_, index) => index),
+      );
+
+      const context = data<{
+        zones: { type: string; ranges: { sports?: string[] }[] }[];
+      }>(await call('get_athlete_context'));
+      const heartRate = context.zones.filter(
+        (zone) => zone.type === 'HEARTRATE',
+      );
+      expect(heartRate.every((zone) => zone.ranges[0].sports?.length)).toBe(
+        true,
+      );
+    });
+
+    it('switches cycling power to 7 zones without touching running power', async () => {
+      const { call } = await connect(athlete);
+      data(
+        await call('set_training_zones', {
+          type: 'POWER',
+          sports: ['RUNNING'],
+          zones: ladder(5, 150, 40),
+        }),
+      );
+      const cycling = data<ZoneSet>(
+        await call('set_training_zones', {
+          type: 'POWER',
+          sports: ['CYCLING', 'VIRTUAL_RIDE'],
+          zones: ladder(6, 100, 40),
+        }),
+      );
+      const runningRows = (await rowsOf('POWER')).filter((zone) =>
+        zone.values[0].sports.includes('RUNNING'),
+      );
+
+      const result = data<ZoneSet>(
+        await call('set_training_zones', {
+          type: 'POWER',
+          sports: ['VIRTUAL_RIDE', 'CYCLING'],
+          zones: ladder(7, 100, 35),
+        }),
+      );
+
+      expect(result.zones.slice(0, 6).map((zone) => zone.zoneId)).toEqual(
+        cycling.zones.map((zone) => zone.zoneId),
+      );
+      expect(result.zones).toHaveLength(7);
+      expect(
+        (await rowsOf('POWER')).filter((zone) =>
+          zone.values[0].sports.includes('RUNNING'),
+        ),
+      ).toEqual(runningRows);
+    });
+
+    it('takes paces as m:ss per km, slowest first', async () => {
+      const { call } = await connect(athlete);
+      const result = data<ZoneSet>(
+        await call('set_training_zones', {
+          type: 'PACE',
+          sports: ['RUNNING'],
+          zones: [
+            { min: '5:15', max: '6:00' },
+            { min: '4:30', max: '5:15' },
+            { min: '4:00', max: '4:30' },
+          ],
+        }),
+      );
+
+      expect(result.zones.map(({ min, max }) => [min, max])).toEqual([
+        ['5:15', '6:00'],
+        ['4:30', '5:15'],
+        ['4:00', '4:30'],
+      ]);
+      const rows = await rowsOf('PACE');
+      expect(rows[0].values[0]).toMatchObject({ min: 5.25, max: 6 });
+
+      expect(
+        errorOf(
+          await call('set_training_zones', {
+            type: 'PACE',
+            sports: ['RUNNING'],
+            zones: [{ min: 6, max: 5 }],
+          }),
+        ),
+      ).toContain('m:ss');
+      expect(
+        errorOf(
+          await call('set_training_zones', {
+            type: 'PACE',
+            sports: ['RUNNING'],
+            zones: [
+              { min: '4:00', max: '4:30' },
+              { min: '5:15', max: '6:00' },
+            ],
+          }),
+        ),
+      ).toContain('slowest');
     });
   });
 });

@@ -52,6 +52,7 @@ export type ToolDeps = {
   comments: EventCommentService;
   threads: MessageThreadService;
   messages: MessageService;
+  equipment: EquipmentService;
   /** Server config, for the secrets destructive tools seal their tokens with */
   config: ConfigService<ApiEnvSchemaType, true>;
 };

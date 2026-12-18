@@ -12,7 +12,12 @@ export const createEquipmentDtoSchema = z.object({
   distanceOffset: z.number().min(0).optional(),
 });
 
-export const updateEquipmentDtoSchema = createEquipmentDtoSchema.partial();
+export const updateEquipmentDtoSchema = createEquipmentDtoSchema
+  .partial()
+  .extend({
+    /** True retires the gear (never auto-attached again), false brings it back */
+    retired: z.boolean().optional(),
+  });
 
 export type CreateEquipmentDto = z.infer<typeof createEquipmentDtoSchema>;
 export type UpdateEquipmentDto = z.infer<typeof updateEquipmentDtoSchema>;

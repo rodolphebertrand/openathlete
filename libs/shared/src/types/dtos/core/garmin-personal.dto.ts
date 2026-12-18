@@ -15,8 +15,6 @@ const date = z
 export const garminPersonalPreferencesSchema = z
   .object({
     activities: z.boolean(),
-    // Chemin B : consentement separe bien-etre quotidien (optionnel pour
-    // compatibilite des anciennes connexions creees avant le toggle).
     metrics: z.boolean().optional(),
     automatic: z.boolean(),
     /** Sports left out of the activity import; omitted keeps the current */
@@ -42,6 +40,22 @@ export const garminPersonalMetricsSyncSchema = z
   .refine(
     ({ startDate, endDate }) => {
       const days = (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
+      return days >= 0 && days < 28;
+    },
+    { message: 'Choose up to 28 calendar days ending today or earlier' },
+  );
+// Activity history accepts a longer inclusive range (up to 366 calendar days).
+// Wellness stays on the 28-day batch limit above and checks the last allowed
+// date against the owner's timezone in the service.
+export const garminPersonalSyncSchema = z
+  .object({
+    startDate: date,
+    endDate: date,
+  })
+  .strict()
+  .refine(
+    ({ startDate, endDate }) => {
+      const days = (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
       return (
         days >= 0 &&
         days <= 365 &&
@@ -50,8 +64,6 @@ export const garminPersonalMetricsSyncSchema = z
     },
     { message: 'Choose up to 366 calendar days ending today or earlier' },
   );
-// Compat historique : les deux noms pointent le schema 366 jours (merge test-157).
-export const garminPersonalSyncSchema = garminPersonalMetricsSyncSchema;
 export type GarminPersonalPreferences = z.infer<
   typeof garminPersonalPreferencesSchema
 >;
@@ -108,7 +120,7 @@ export const garminPersonalMetricsResultSchema = z.object({
   preserved: z.number().int().nonnegative(),
   missing: z.number().int().nonnegative(),
   warnings: z.array(
-    z.enum(['sleep', 'heartRate', 'hrv', 'bodyBattery', 'daily', 'weight', 'maxmet', 'fitnessAge']),
+    z.enum(['sleep', 'heartRate', 'hrv', 'bodyBattery', 'daily', 'maxmet']),
   ),
 });
 export type GarminPersonalMetricsResult = z.infer<
