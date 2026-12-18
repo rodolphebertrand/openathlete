@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { SPORT_TYPE, SportGroup } from '@openathlete/shared';
 
 import { TrainingLoadChart } from '../training-load';
+import { HeartRateSetup } from '../training-load/heart-rate-setup';
 import { LoadTypeToggle } from '../training-load/load-type-toggle';
 import { Card, CardContent } from '../ui/card';
 import { MetricInfo } from './metric-info';
@@ -90,6 +91,7 @@ export function LoadSection({ athleteId, period, compared, sport, group }: P) {
     >
       {(visible) => (
         <>
+          <HeartRateSetup athleteId={athleteId} />
           <TrainingLoadChart
             athleteId={athleteId}
             period={period}

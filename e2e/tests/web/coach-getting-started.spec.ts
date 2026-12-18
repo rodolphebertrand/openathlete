@@ -37,6 +37,13 @@ test('a new coach starts from the cards and the checklist counts their invitatio
   await start.getByRole('button', { name: /^Invite my athletes/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('[data-coach-join-link]')).toBeVisible();
+  // The message to paste to the group comes with the link
+  await expect(dialog.locator('[data-coach-join-link-message]')).toContainText(
+    'free for you',
+  );
+  await expect(dialog.locator('[data-coach-join-link-url]')).toContainText(
+    '/join/',
+  );
   const stamp = Date.now();
   await dialog
     .getByRole('textbox', { name: /address/i })
@@ -49,6 +56,9 @@ test('a new coach starts from the cards and the checklist counts their invitatio
   await expect(checklist.locator('[data-step="invites"]')).toContainText(
     '2 of 3 invited',
   );
+  // The choice is made: the cards leave, the checklist says what comes next
+  await expect(start).toHaveCount(0);
+  await expect(page.locator('[data-demo-athlete-add]')).toBeVisible();
   await expect(checklist.locator('[data-done]')).toHaveCount(0);
 
   // A coach whose athletes have no watch skips that step: it counts as done

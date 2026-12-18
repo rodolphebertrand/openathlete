@@ -25,4 +25,5 @@ export const ACTIVITY_STREAM_KEYS = [
   'temp',
   'cadence',
   'dfaAlpha1',
+  'wbal',
 ];

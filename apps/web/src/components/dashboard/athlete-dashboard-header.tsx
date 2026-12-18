@@ -13,6 +13,7 @@ import {
   formatMetricValue,
   hasOwnUnit,
 } from '@/components/metrics/metric-stats';
+import { HeartRateSetup } from '@/components/training-load/heart-rate-setup';
 import { LoadTypeToggle } from '@/components/training-load/load-type-toggle';
 import { Card, CardContent } from '@/components/ui/card';
 import { InsightBanner } from '@/components/ui/insight-banner';
@@ -23,7 +24,6 @@ import { useLoadCalculationType } from '@/hooks/use-load-calculation-type';
 import { useUnits } from '@/hooks/use-units';
 import { m } from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
-import { getPath } from '@/routes/paths';
 import { isCapacitor } from '@/utils/capacitor';
 import { metricTypeLabelMap } from '@/utils/label-map/core/metric-type.label-map';
 import { getDateLocale } from '@/utils/locales';
@@ -44,7 +44,6 @@ import {
 import { startOfDay, subMonths } from 'date-fns';
 import { Calendar } from 'lucide-react';
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 
 import { EVENT_TYPE, METRIC_TYPE } from '@openathlete/shared';
 
@@ -155,7 +154,6 @@ export function AthleteDashboardHeader({
     return m.dashboard_header_days_until({ days: diffDays });
   };
 
-  const navigate = useNavigate();
   const missingHeartRateProfile =
     !asCoach && metricsLoaded && !hasHeartRateProfile(allMetrics);
 
@@ -169,21 +167,7 @@ export function AthleteDashboardHeader({
 
   return (
     <>
-      {missingHeartRateProfile && (
-        <InsightBanner
-          className="mx-4 mb-4 md:mx-0"
-          text={m.insight_hr_profile_missing()}
-          actions={[
-            {
-              label: m.insight_hr_profile_missing_action(),
-              onClick: () =>
-                navigate(
-                  `${getPath(['dashboard', 'settings', 'root'])}?tab=training_zones`,
-                ),
-            },
-          ]}
-        />
-      )}
+      {!asCoach && <HeartRateSetup className="mx-4 mb-4 md:mx-0" />}
       {form !== null && !missingHeartRateProfile && (
         <InsightBanner
           className="mx-4 mb-4 md:mx-0"

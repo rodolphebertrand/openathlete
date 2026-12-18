@@ -111,6 +111,7 @@ function NextStep({ to, label }: { to: string; label: string }) {
 export function DoneStep({
   athlete,
   coach,
+  coached,
   athleteId,
   hasDevice,
   importing,
@@ -119,6 +120,8 @@ export function DoneStep({
 }: {
   athlete: boolean;
   coach: boolean;
+  /** Has a coach, who plans: the first thing to see is their sessions */
+  coached: boolean;
   athleteId: number | undefined;
   hasDevice: boolean;
   importing: boolean;
@@ -182,7 +185,11 @@ export function DoneStep({
           <>
             <NextStep
               to={getPath(['dashboard', 'calendar', 'root'])}
-              label={m.onboarding_done_todo_plan()}
+              label={
+                coached
+                  ? m.onboarding_done_todo_coach_sessions()
+                  : m.onboarding_done_todo_plan()
+              }
             />
             <NextStep
               to={`${getPath(['dashboard', 'settings', 'root'])}?tab=training_zones`}
@@ -191,10 +198,16 @@ export function DoneStep({
           </>
         )}
         {coach && (
-          <NextStep
-            to={getPath(['dashboard', 'coach'])}
-            label={m.onboarding_done_todo_athletes()}
-          />
+          <>
+            <NextStep
+              to={`${getPath(['dashboard', 'coach'])}?open=invite`}
+              label={m.coach_start_invite_title()}
+            />
+            <NextStep
+              to={getPath(['dashboard', 'coach'])}
+              label={m.onboarding_done_todo_athletes()}
+            />
+          </>
         )}
       </div>
     </>

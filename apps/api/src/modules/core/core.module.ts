@@ -47,6 +47,7 @@ import { CalendarFeedService } from './services/calendar-feed.service';
 import { CoachGettingStartedService } from './services/coach-getting-started.service';
 import { CoachNoteService } from './services/coach-note.service';
 import { CoachService } from './services/coach.service';
+import { ConnectNudgeService } from './services/connect-nudge.service';
 import { CustomExerciseService } from './services/custom-exercise.service';
 import { DemoAthleteService } from './services/demo-athlete.service';
 import { EquipmentService } from './services/equipment.service';
@@ -77,6 +78,7 @@ import { StatisticsService } from './services/statistics.service';
 import { StrengthSessionService } from './services/strength-session.service';
 import { TrainingLoadService } from './services/training-load.service';
 import { TrainingZoneService } from './services/training-zone.service';
+import { WbalService } from './services/wbal.service';
 import { OpenMeteoWeatherProvider } from './services/weather/providers/openmeteo.provider';
 import { WeatherService } from './services/weather/weather.service';
 import { YearReviewService } from './services/year-review.service';
@@ -128,11 +130,13 @@ import { YearReviewService } from './services/year-review.service';
     AthleteSettingsService,
     CoachService,
     CoachGettingStartedService,
+    ConnectNudgeService,
     DemoAthleteService,
     AthleteCalendarExportService,
     StatisticsService,
     YearReviewService,
     RecordService,
+    WbalService,
     EquipmentService,
     CoachNoteService,
     InjuryService,

@@ -16,6 +16,8 @@ export interface ActivityStream {
   norm?: number[]; // normalized speed (m/s) accounting for slope, weather, altitude, etc.
   /** DFA alpha-1 (aerobic stability) per record, computed natively from the Garmin HRV RR intervals. Null where not computable. */
   dfaAlpha1?: (number | null)[];
+  /** W'bal (J), computed on the fly from `watts` + the athlete's CP/W'. Never stored. */
+  wbal?: number[];
 }
 
 export type CompressedActivityStreamUnit =
