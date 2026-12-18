@@ -33,12 +33,16 @@ import {
 import { buildChartRows } from './tracks';
 
 /**
- * A row of the comparison: the activity page's tiles, but equipment, which
- * has no difference to show, and with the training load the page shows
- * beside them.
+ * The activity stat keys that can form a comparison row: the page's tiles,
+ * but without equipment (no difference to show) or nutrition (not compared).
  */
-export type ComparisonStatKey =
-  Exclude<ActivityStatKey, 'equipment'> | 'trainingLoad';
+type ComparableStatKey = Exclude<
+  ActivityStatKey,
+  'equipment' | 'caloriesConsumed' | 'sweatLost' | 'fluidsIngested'
+>;
+
+/** A comparison row, plus the training load the activity page shows beside it. */
+export type ComparisonStatKey = ComparableStatKey | 'trainingLoad';
 
 /** The rows read from the streams, once they are loaded */
 export type StreamStatKey = 'efficiencyFactor' | 'decoupling';
@@ -68,8 +72,12 @@ export function comparisonStatKeys(
 ): ComparisonStatKey[] {
   const shown = new Set([...getActivityStatKeys(a), ...getActivityStatKeys(b)]);
   const keys: ComparisonStatKey[] = ACTIVITY_STAT_KEYS.filter(
-    (key): key is Exclude<ActivityStatKey, 'equipment'> =>
-      key !== 'equipment' && shown.has(key),
+    (key): key is ComparableStatKey =>
+      key !== 'equipment' &&
+      key !== 'caloriesConsumed' &&
+      key !== 'sweatLost' &&
+      key !== 'fluidsIngested' &&
+      shown.has(key),
   );
   if (isPositive(a.trainingLoad) || isPositive(b.trainingLoad))
     keys.push('trainingLoad');

@@ -72,7 +72,6 @@ export class McpServerFactory {
     comments: EventCommentService,
     threads: MessageThreadService,
     messages: MessageService,
-    equipment: EquipmentService,
     config: ConfigService<ApiEnvSchemaType, true>,
   ) {
     this.deps = {
@@ -95,7 +94,6 @@ export class McpServerFactory {
       comments,
       threads,
       messages,
-      equipment,
       config,
     };
   }
