@@ -37,6 +37,7 @@ const TRACK_COLORS: Record<TrackKey, string> = {
   speed: '#3b82f6',
   gap: '#8b5cf6',
   power: '#f59e0b',
+  wbal: '#06b6d4',
   heartrate: '#ef4444',
   altitude: '#10b981',
   cadence: '#ec4899',
@@ -152,6 +153,8 @@ export function ActivityStreamsChart({
         return `${formatSpeed(value, speedUnit)} ${formatSpeedUnit(speedUnit)}`;
       case 'power':
         return `${Math.round(value)} ${m.watts()}`;
+      case 'wbal':
+        return `${(value / 1000).toFixed(1)} kJ`;
       case 'heartrate':
         return `${Math.round(value)} ${m.bpm()}`;
       case 'altitude':
@@ -171,6 +174,8 @@ export function ActivityStreamsChart({
         return m.gap();
       case 'power':
         return m.power();
+      case 'wbal':
+        return m.wbal();
       case 'heartrate':
         return m.heart_rate();
       case 'altitude':
