@@ -21,11 +21,9 @@ describe('TrainingZoneService and planned loads', () => {
       getFor: jest.fn().mockResolvedValue({ can: () => true }),
     };
     const events = { emit: jest.fn() };
-    const metrics = { createMetric: jest.fn() };
     const service = new TrainingZoneService(
       prisma as never,
       abilities as never,
-      metrics as never,
       events as never,
     );
     return { events, service };

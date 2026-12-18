@@ -14,10 +14,7 @@ import {
   registerCoachWriteTools,
 } from './tools/coach.tools';
 import type { ToolDeps } from './tools/deps';
-import {
-  registerEquipmentTools,
-  registerEquipmentWriteTools,
-} from './tools/equipment.tools';
+import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerExerciseTools } from './tools/exercise.tools';
 import { registerLoadTools } from './tools/load.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
@@ -34,7 +31,6 @@ async function listTools(healthFree = false) {
       : [
           registerActivityWriteTools,
           registerEquipmentTools,
-          registerEquipmentWriteTools,
         ]),
     registerAthleteTools,
     registerAthleteWriteTools,
