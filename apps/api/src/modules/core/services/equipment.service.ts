@@ -1,10 +1,24 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 
 import { Equipment, EquipmentType, SportType } from '@openathlete/database';
 import { CreateEquipmentDto, UpdateEquipmentDto } from '@openathlete/shared';
 
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
+
+function retiredAtAfter(
+  equipment: Equipment,
+  dto: UpdateEquipmentDto,
+): Date | null {
+  if (dto.retired) return equipment.retiredAt ?? new Date();
+  // Making retired gear the default puts it back in use
+  if (dto.retired === false || dto.isDefault) return null;
+  return equipment.retiredAt;
+}
 
 @Injectable()
 export class EquipmentService {
@@ -94,6 +108,13 @@ export class EquipmentService {
       throw new NotFoundException('Equipment not found');
     }
 
+    if (dto.retired && dto.isDefault) {
+      throw new BadRequestException(
+        'Retired equipment cannot be the default: retire it or make it the default, not both',
+      );
+    }
+    const retiredAt = retiredAtAfter(equipment, dto);
+
     if (dto.isDefault) {
       await this.prisma.equipment.updateMany({
         where: {
@@ -123,8 +144,9 @@ export class EquipmentService {
         name: dto.name,
         type: dto.type as EquipmentType,
         sports: dto.sports as SportType[],
-        isDefault: dto.isDefault,
+        isDefault: retiredAt ? false : dto.isDefault,
         distanceOffset: dto.distanceOffset,
+        retiredAt,
       },
     });
   }
