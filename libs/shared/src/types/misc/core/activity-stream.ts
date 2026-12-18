@@ -14,6 +14,8 @@ export interface ActivityStream {
   temp?: number[];
   gap?: number[]; // grade-adjusted speed (m/s)
   norm?: number[]; // normalized speed (m/s) accounting for slope, weather, altitude, etc.
+  /** W'bal (J), computed on the fly from `watts` + the athlete's CP/W'. Never stored. */
+  wbal?: number[];
 }
 
 export type CompressedActivityStreamUnit =

@@ -78,6 +78,7 @@ import { StatisticsService } from './services/statistics.service';
 import { StrengthSessionService } from './services/strength-session.service';
 import { TrainingLoadService } from './services/training-load.service';
 import { TrainingZoneService } from './services/training-zone.service';
+import { WbalService } from './services/wbal.service';
 import { OpenMeteoWeatherProvider } from './services/weather/providers/openmeteo.provider';
 import { WeatherService } from './services/weather/weather.service';
 import { YearReviewService } from './services/year-review.service';
@@ -135,6 +136,7 @@ import { YearReviewService } from './services/year-review.service';
     StatisticsService,
     YearReviewService,
     RecordService,
+    WbalService,
     EquipmentService,
     CoachNoteService,
     InjuryService,
