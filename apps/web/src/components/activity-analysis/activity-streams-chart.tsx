@@ -375,7 +375,9 @@ export function ActivityStreamsChart({
                     Math.min(baseYDomain[0], 0.47),
                     Math.max(baseYDomain[1], 0.78),
                   ]
-                : baseYDomain;
+                : track === 'wbal'
+                  ? [0, baseYDomain[1]]
+                  : baseYDomain;
             return (
               <div key={track} data-track={track}>
                 <div className="flex items-baseline justify-between text-[11px] text-muted-foreground">
