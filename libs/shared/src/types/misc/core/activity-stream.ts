@@ -24,6 +24,8 @@ export interface ActivityStream {
   respiration?: number[];
   /** Ground contact time in ms; null where the watch recorded none (walking) */
   stanceTime?: (number | null)[];
+  /** W'bal (J), computed on the fly from `watts` + the athlete's CP/W'. Never stored. */
+  wbal?: number[];
 }
 
 export type CompressedActivityStreamUnit =
