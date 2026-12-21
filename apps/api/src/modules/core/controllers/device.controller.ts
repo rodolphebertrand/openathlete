@@ -71,7 +71,7 @@ export class DeviceController {
   @ApiOperation({
     summary: "Today's training sessions for an Edge device",
     description:
-      "Returns the athlete's TRAINING sessions scheduled for today (UTC day), each flattened to { id, name, sport, description, workoutSteps } for Intervals-Workout-style apps. Optional athleteId for coaches; defaults to the token owner's athlete.",
+      "Returns the athlete's TRAINING sessions scheduled for today in the athlete's timezone (UTC fallback when unknown), each flattened to { id, name, sport, description, workoutSteps } for Intervals-Workout-style apps. Optional athleteId for coaches; defaults to the token owner's athlete.",
   })
   @ApiQuery({
     name: 'athleteId',
