@@ -100,6 +100,13 @@ function MetricRow({ type, history, selected, onSelect }: RowProps) {
       (metric) =>
         metric.source === 'GARMIN' && toMetricDay(metric.date) === last.day,
     );
+  // Provenance of the latest value: OA-estimated (persisted) vs typed in
+  const isEstimated =
+    !!last &&
+    history.some(
+      (metric) =>
+        metric.origin === 'ESTIMATED' && toMetricDay(metric.date) === last.day,
+    );
 
   return (
     <button
@@ -123,6 +130,12 @@ function MetricRow({ type, history, selected, onSelect }: RowProps) {
             : ''}
           {fromGarmin && (
             <span data-garmin-attribution="metric"> · Garmin</span>
+          )}
+          {isEstimated && (
+            <span data-origin="estimated">
+              {' '}
+              · {m.metric_origin_estimated()}
+            </span>
           )}
         </span>
       </span>
