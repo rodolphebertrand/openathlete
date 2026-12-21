@@ -26,7 +26,7 @@ describe('DeviceAuthGuard', () => {
   it('accepte un PAT valide avec le scope read et pose l’utilisateur', async () => {
     const user = { userId: 1, athlete: { athleteId: 12 } };
     const { guard } = setup({ user, scopes: ['read'] });
-    const { request, ctx } = context('Bearer oa_at_secret123');
+    const { request, ctx } = context('Bearer oa_pat_secret123');
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
     expect(request.user).toEqual(user);
   });
@@ -44,14 +44,14 @@ describe('DeviceAuthGuard', () => {
   it('rejette un PAT sans le scope read', async () => {
     const { guard } = setup({ user: { userId: 1 }, scopes: ['write'] });
     await expect(
-      guard.canActivate(context('Bearer oa_at_x').ctx),
+      guard.canActivate(context('Bearer oa_pat_x').ctx),
     ).rejects.toThrow(UnauthorizedException);
   });
 
   it('rejette un token invalide ou expiré', async () => {
     const { guard } = setup(null);
     await expect(
-      guard.canActivate(context('Bearer oa_at_bad').ctx),
+      guard.canActivate(context('Bearer oa_pat_bad').ctx),
     ).rejects.toThrow(UnauthorizedException);
   });
 });
