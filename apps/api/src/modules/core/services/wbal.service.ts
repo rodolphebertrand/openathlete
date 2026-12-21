@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
 
-import { SportType } from '@openathlete/database';
+import { MetricOrigin, MetricType, SportType } from '@openathlete/database';
 import {
   type BestRecordDto,
   METRIC_TYPE,
   RECORD_TYPE,
   SPORT_TYPE,
   type WbalParameters,
+  estimatePmax,
   estimateWbalParameters,
 } from '@openathlete/shared';
 
@@ -17,6 +18,26 @@ import { RecordService } from './record.service';
 
 /** How far back to look for sustained best efforts (enough 5–20 min efforts). */
 const RECORD_WINDOW_YEARS = 3;
+
+/**
+ * Effective power parameters for an athlete, resolved for device/apps
+ * (Edge bridge — Phase 1). Each value is `manual` (override metric) when
+ * present, else `estimated` (auto), else `null` (unavailable).
+ *
+ * - `ftp`    : FTP_CYCLING metric (no auto-estimate for FTP).
+ * - `cp`     : CRITICAL_POWER_CYCLING override, else 2P estimate.
+ * - `wprime` : W_PRIME_CYCLING override, else 2P estimate.
+ * - `pmax`   : best-5s estimate (option A). Override PMAX_CYCLING à venir
+ *              (étape 1.3 — requiert une migration Prisma, enum MetricType).
+ * - `lthr`   : HR_THRESHOLD metric (no auto-estimate for LTHR).
+ */
+export interface DeviceParameters {
+  ftp: number | null;
+  cp: number | null;
+  wprime: number | null;
+  pmax: number | null;
+  lthr: number | null;
+}
 
 /**
  * Source of CP and W' for the native W'bal.
@@ -76,6 +97,97 @@ export class WbalService {
   }
 
   /**
+   * Resolves the full power-parameter set for device/apps (Edge bridge — Phase 1).
+   *
+   * Each value: the athlete's latest metric wins (a manual override or a
+   * previously-persisted estimate), else an auto-estimate, else `null`. CP/W'
+   * use the same 2P estimate as the native W'bal; Pmax from the best
+   * short-duration effort (option A — does not perturb CP/W'). FTP and LTHR are
+   * metric-only (no auto-estimate). Records are fetched once and shared by the
+   * CP/W' and Pmax estimates.
+   *
+   * Auto-estimates are persisted as ESTIMATED metrics (snapshot) so every
+   * consumer reads the same values; manual entries always win and are never
+   * overwritten — see `persistEstimates`.
+   */
+  async getDeviceParameters(
+    user: AuthUser,
+    athleteId: number,
+  ): Promise<DeviceParameters> {
+    const [cpMetric, wPrimeMetric, pmaxMetric, ftp, lthr, merged] =
+      await Promise.all([
+        this.latestMetric(athleteId, METRIC_TYPE.CRITICAL_POWER_CYCLING),
+        this.latestMetric(athleteId, METRIC_TYPE.W_PRIME_CYCLING),
+        this.latestMetric(athleteId, METRIC_TYPE.PMAX_CYCLING),
+        this.latestMetric(athleteId, METRIC_TYPE.FTP_CYCLING),
+        this.latestMetric(athleteId, METRIC_TYPE.HR_THRESHOLD),
+        this.getMergedBestRecords(user, athleteId),
+      ]);
+    const auto = estimateWbalParameters(merged, SPORT_TYPE.CYCLING);
+    const cp = cpMetric ?? auto?.cp ?? null;
+    const wprime = wPrimeMetric ?? auto?.wPrime ?? null;
+    const pmax = pmaxMetric ?? estimatePmax(merged) ?? null;
+    // Persist only what resolved to no metric: a manual entry or a prior
+    // estimate already wins, and we never overwrite it (snapshot model).
+    await this.persistEstimates(athleteId, {
+      cp: cpMetric === null ? cp : null,
+      wprime: wPrimeMetric === null ? wprime : null,
+      pmax: pmaxMetric === null ? pmax : null,
+    });
+    return { ftp, cp, wprime, pmax, lthr };
+  }
+
+  /**
+   * Writes auto-estimated power parameters as ESTIMATED metrics (snapshot),
+   * only for parameters that resolved to no existing metric. Manual entries
+   * (origin MANUAL) always take precedence and are never touched here. Upsert
+   * guards the (athlete, type, date) key against concurrent first-resolves.
+   */
+  private async persistEstimates(
+    athleteId: number,
+    estimates: {
+      cp: number | null;
+      wprime: number | null;
+      pmax: number | null;
+    },
+  ): Promise<void> {
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const toPersist: Array<{ type: MetricType; value: number }> = [];
+    if (estimates.cp !== null) {
+      toPersist.push({
+        type: METRIC_TYPE.CRITICAL_POWER_CYCLING as unknown as MetricType,
+        value: estimates.cp,
+      });
+    }
+    if (estimates.wprime !== null) {
+      toPersist.push({
+        type: METRIC_TYPE.W_PRIME_CYCLING as unknown as MetricType,
+        value: estimates.wprime,
+      });
+    }
+    if (estimates.pmax !== null) {
+      toPersist.push({
+        type: METRIC_TYPE.PMAX_CYCLING as unknown as MetricType,
+        value: estimates.pmax,
+      });
+    }
+    for (const { type, value } of toPersist) {
+      await this.prisma.athleteMetric.upsert({
+        where: { athleteId_type_date: { athleteId, type, date: today } },
+        create: {
+          athleteId,
+          type,
+          date: today,
+          value,
+          origin: MetricOrigin.ESTIMATED,
+        },
+        update: { value, origin: MetricOrigin.ESTIMATED },
+      });
+    }
+  }
+
+  /**
    * Latest dated value of a metric for the athlete, or null when never entered.
    * Backs the manual W'bal override (D2).
    */
@@ -84,7 +196,9 @@ export class WbalService {
     type: METRIC_TYPE,
   ): Promise<number | null> {
     const metric = await this.prisma.athleteMetric.findFirst({
-      where: { athleteId, type },
+      // `type` est l'enum shared METRIC_TYPE ; Prisma attend son propre enum
+      // MetricType (mêmes valeurs string). Cast nominal — runtime inchangé.
+      where: { athleteId, type: type as unknown as MetricType },
       orderBy: { date: 'desc' },
       select: { value: true },
     });
@@ -94,15 +208,14 @@ export class WbalService {
   }
 
   /**
-   * Auto CP/W' from the athlete's combined CYCLING + VIRTUAL_RIDE best efforts.
-   * Neither sport alone is enough: outdoor-only breaks CP, indoor-only misses
-   * the short sprints. Best-of-both gives the sustained-effort curve the fit
-   * needs.
+   * Combined CYCLING + VIRTUAL_RIDE bests (per duration) over the sustained
+   * effort window. Shared by the W'bal estimate and the device parameters
+   * (Pmax reads the same merged records — fetched once).
    */
-  private async estimateFromRecords(
+  private async getMergedBestRecords(
     user: AuthUser,
     athleteId: number,
-  ): Promise<WbalParameters | null> {
+  ): Promise<BestRecordDto[]> {
     const to = new Date();
     const from = new Date(
       to.getTime() - RECORD_WINDOW_YEARS * 365 * 24 * 60 * 60 * 1000,
@@ -121,10 +234,21 @@ export class WbalService {
         to,
       }),
     ]);
-    return estimateWbalParameters(
-      this.mergeBestPerDuration([...cycling, ...virtual]),
-      SPORT_TYPE.CYCLING,
-    );
+    return this.mergeBestPerDuration([...cycling, ...virtual]);
+  }
+
+  /**
+   * Auto CP/W' from the athlete's combined CYCLING + VIRTUAL_RIDE best efforts.
+   * Neither sport alone is enough: outdoor-only breaks CP, indoor-only misses
+   * the short sprints. Best-of-both gives the sustained-effort curve the fit
+   * needs.
+   */
+  private async estimateFromRecords(
+    user: AuthUser,
+    athleteId: number,
+  ): Promise<WbalParameters | null> {
+    const merged = await this.getMergedBestRecords(user, athleteId);
+    return estimateWbalParameters(merged, SPORT_TYPE.CYCLING);
   }
 
   /**
