@@ -25,6 +25,9 @@ model AthleteMetric {
   /// Provider the value was imported from; null when entered by hand.
   /// Garmin requires its data to be attributed wherever it is shown
   source ConnectorProvider?
+  /// How this value was determined: typed in by the athlete/coach (MANUAL,
+  /// default) or produced by an OA estimator (ESTIMATED — e.g. auto CP/W'/Pmax).
+  origin MetricOrigin @default(MANUAL)
 
   // relationships
   athlete   Athlete @relation(fields: [athleteId], references: [athleteId], onDelete: Cascade)
