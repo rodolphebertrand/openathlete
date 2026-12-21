@@ -1042,6 +1042,8 @@
   "percent_of_vma": "% of VMA",
   "metric_critical_power_running": "Critical Power (Running)",
   "metric_critical_power_cycling": "Critical Power (Cycling)",
+  "metric_pmax_cycling": "Peak Power (Cycling)",
+  "metric_origin_estimated": "Estimated",
   "metric_vo2max": "VO₂max",
   "metric_vo2max_cycling": "VO₂max (Cycling)",
   "metric_ftp_running": "FTP (Running)",

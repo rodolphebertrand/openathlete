@@ -1062,6 +1062,8 @@
   "percent_of_vma": "% van VMA",
   "metric_critical_power_running": "Kritisch vermogen (hardlopen)",
   "metric_critical_power_cycling": "Kritisch vermogen (fietsen)",
+  "metric_pmax_cycling": "Piekvermogen (fietsen)",
+  "metric_origin_estimated": "Geschat",
   "metric_vo2max": "VO₂max",
   "metric_vo2max_cycling": "VO₂max (fietsen)",
   "metric_ftp_running": "FTP (hardlopen)",

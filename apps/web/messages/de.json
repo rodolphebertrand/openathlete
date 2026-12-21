@@ -1062,6 +1062,8 @@
   "percent_of_vma": "% der VMA",
   "metric_critical_power_running": "CP (Laufen)",
   "metric_critical_power_cycling": "CP (Rad)",
+  "metric_pmax_cycling": "Spitzenleistung (Rad)",
+  "metric_origin_estimated": "Geschätzt",
   "metric_vo2max": "VO₂max",
   "metric_vo2max_cycling": "VO₂max (Rad)",
   "metric_ftp_running": "FTP (Laufen)",

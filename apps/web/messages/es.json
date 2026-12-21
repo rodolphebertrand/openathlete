@@ -1062,6 +1062,8 @@
   "percent_of_vma": "% de la VAM",
   "metric_critical_power_running": "Potencia crítica de carrera",
   "metric_critical_power_cycling": "Potencia crítica de ciclismo",
+  "metric_pmax_cycling": "Potencia Máxima (Ciclismo)",
+  "metric_origin_estimated": "Estimada",
   "metric_vo2max": "VO₂ máx.",
   "metric_vo2max_cycling": "VO₂ máx. en ciclismo",
   "metric_ftp_running": "Umbral funcional de potencia (FTP) de carrera",

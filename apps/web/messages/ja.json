@@ -1042,6 +1042,8 @@
   "percent_of_vma": "VMA の %",
   "metric_critical_power_running": "クリティカルパワー（ラン）",
   "metric_critical_power_cycling": "クリティカルパワー（サイクリング）",
+  "metric_pmax_cycling": "maximal power（cycling）",
+  "metric_origin_estimated": "Pushitei",
   "metric_vo2max": "VO₂max",
   "metric_vo2max_cycling": "VO₂max（サイクリング）",
   "metric_ftp_running": "FTP（ラン）",

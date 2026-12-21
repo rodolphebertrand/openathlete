@@ -1062,6 +1062,8 @@
   "percent_of_vma": "% de VMA",
   "metric_critical_power_running": "Puissance Critique (Course)",
   "metric_critical_power_cycling": "Puissance Critique (Vélo)",
+  "metric_pmax_cycling": "Puissance Max (Vélo)",
+  "metric_origin_estimated": "Estimée",
   "metric_vo2max": "VO₂max",
   "metric_vo2max_cycling": "VO₂max (Vélo)",
   "metric_ftp_running": "FTP (Course)",
