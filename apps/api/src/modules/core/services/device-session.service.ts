@@ -1,5 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import {
+  addDaysToDateKey,
+  startOfZonedDay,
+  validTimeZone,
+  zonedClock,
+} from 'src/common/utils/time-zone';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 
 /** A single workout step, flattened for Edge devices. */
@@ -85,15 +91,20 @@ export class DeviceSessionService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Today's TRAINING sessions, earliest first. The day boundary is UTC; an
-   * athlete-timezone boundary can be layered on later if a session ever lands
-   * on the wrong side of midnight.
+   * Today's TRAINING sessions, earliest first. The day boundary follows the
+   * athlete's timezone (UTC fallback when the athlete or timezone is unknown):
+   * a 12:00 session in Montreal stays visible until local midnight, not until
+   * 19:00 UTC — otherwise the app shows a silent rest every evening.
    */
   async getTodaySessions(athleteId: number): Promise<DeviceSession[]> {
-    const start = new Date();
-    start.setUTCHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 1);
+    const athlete = await this.prisma.athlete.findUnique({
+      where: { athleteId },
+      select: { user: { select: { timeZone: true } } },
+    });
+    const timeZone = validTimeZone(athlete?.user?.timeZone);
+    const localDate = zonedClock(new Date(), timeZone).date;
+    const start = startOfZonedDay(localDate, timeZone);
+    const end = startOfZonedDay(addDaysToDateKey(localDate, 1), timeZone);
 
     const events = await this.prisma.event.findMany({
       where: {
