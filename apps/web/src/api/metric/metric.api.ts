@@ -16,6 +16,9 @@ export interface AthleteMetric {
   notes: string | null;
   /** Provider the value was imported from; null when entered by hand */
   source: ConnectorProvider | null;
+  /** How this value was determined: typed in by hand (MANUAL) or produced by
+   *  an OA estimator (ESTIMATED) — e.g. auto CP/W'/Pmax. */
+  origin: 'MANUAL' | 'ESTIMATED';
   athleteId: number;
   createdAt: string;
   updatedAt: string;
