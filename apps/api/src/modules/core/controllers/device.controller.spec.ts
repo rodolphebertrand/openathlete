@@ -1,6 +1,7 @@
+import request from 'supertest';
+
 import { INestApplication, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import request from 'supertest';
 
 import { McpAuthService } from '../../mcp/auth/mcp-auth.service';
 import { DeviceAuthGuard } from '../auth/device-auth.guard';

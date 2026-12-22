@@ -48,6 +48,36 @@ export interface DeviceSession {
   workoutSteps: DeviceSessionStep[];
 }
 
+/** Raw workout step shape as it comes from Prisma's JSON relations. */
+interface RawWorkoutStep {
+  orderIndex: number;
+  stepType: string;
+  name?: string | null;
+  notes?: string | null;
+  durationType: string;
+  durationValue?: number | null;
+  durationTarget?: number | null;
+  exerciseRef?: string | null;
+  targets?: RawWorkoutTarget[] | null;
+  repeatBlock?: RawWorkoutRepeat | null;
+}
+
+interface RawWorkoutTarget {
+  targetType: string;
+  targetMin?: number | null;
+  targetMax?: number | null;
+  targetValue?: number | null;
+  metricType?: string | null;
+  zoneReference?: unknown;
+}
+
+interface RawWorkoutRepeat {
+  repetitions: number;
+  intervalSeconds?: number | null;
+  timeCapSeconds?: number | null;
+  childSteps?: RawWorkoutStep[] | null;
+}
+
 /**
  * Include tree that pulls the whole structured workout (steps, targets, repeat
  * blocks) in one round-trip — mirrors EVENT_INCLUDES minus the calendar-only
@@ -119,10 +149,7 @@ export class DeviceSessionService {
   }
 
   /** A single TRAINING session by id, scoped to the athlete. */
-  async getSession(
-    athleteId: number,
-    eventId: number,
-  ): Promise<DeviceSession> {
+  async getSession(athleteId: number, eventId: number): Promise<DeviceSession> {
     const event = await this.prisma.event.findFirst({
       where: { eventId, athleteId, type: 'TRAINING' },
       include: SESSION_INCLUDE,
@@ -143,10 +170,7 @@ export class DeviceSessionService {
       workout?: { steps?: unknown[] } | null;
     } | null;
   }): DeviceSession {
-    const steps = (event.training?.workout?.steps ?? []) as Record<
-      string,
-      any
-    >[];
+    const steps = (event.training?.workout?.steps ?? []) as RawWorkoutStep[];
     return {
       id: event.eventId,
       name: event.name,
@@ -157,7 +181,7 @@ export class DeviceSessionService {
     };
   }
 
-  private static toStep(step: Record<string, any>): DeviceSessionStep {
+  private static toStep(step: RawWorkoutStep): DeviceSessionStep {
     return {
       orderIndex: step.orderIndex,
       stepType: step.stepType,
@@ -167,7 +191,7 @@ export class DeviceSessionService {
       durationValue: step.durationValue ?? null,
       durationTarget: step.durationTarget ?? null,
       exerciseRef: step.exerciseRef ?? null,
-      targets: (step.targets ?? []).map((t: Record<string, any>) => ({
+      targets: (step.targets ?? []).map((t) => ({
         targetType: t.targetType,
         targetMin: t.targetMin ?? null,
         targetMax: t.targetMax ?? null,
@@ -180,8 +204,8 @@ export class DeviceSessionService {
             repetitions: step.repeatBlock.repetitions,
             intervalSeconds: step.repeatBlock.intervalSeconds ?? null,
             timeCapSeconds: step.repeatBlock.timeCapSeconds ?? null,
-            childSteps: (step.repeatBlock.childSteps ?? []).map(
-              (child: Record<string, any>) => DeviceSessionService.toStep(child),
+            childSteps: (step.repeatBlock.childSteps ?? []).map((child) =>
+              DeviceSessionService.toStep(child),
             ),
           }
         : null,

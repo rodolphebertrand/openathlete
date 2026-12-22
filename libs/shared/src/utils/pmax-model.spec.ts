@@ -4,7 +4,12 @@ import type { BestRecordDto } from '../types/dtos/core/records.dto';
 import { RECORD_TYPE } from '../types/misc/core/record-type.enum';
 import { estimatePmax } from './pmax-model';
 
-const base = { recordId: 1, date: new Date(), eventId: null, activityName: null };
+const base = {
+  recordId: 1,
+  date: new Date(),
+  eventId: null,
+  activityName: null,
+};
 const power = (duration: number, watts: number): BestRecordDto => ({
   ...base,
   type: RECORD_TYPE.POWER,
@@ -22,7 +27,12 @@ const heartrate = (duration: number, bpm: number): BestRecordDto => ({
 
 describe('estimatePmax', () => {
   // Bests combinés (CYCLING + VIRTUAL_RIDE) de Rodolphe, durées courtes
-  const rodolpheShort = [power(5, 946.4), power(15, 767.6), power(30, 580.6), power(60, 452.7)];
+  const rodolpheShort = [
+    power(5, 946.4),
+    power(15, 767.6),
+    power(30, 580.6),
+    power(60, 452.7),
+  ];
 
   it('retient le best 5 s comme Pmax (~946 W, matche ICU 936 W)', () => {
     expect(estimatePmax(rodolpheShort)).toBeCloseTo(946.4, 1);
