@@ -20,8 +20,8 @@ const PMAX_MAX_DURATION_SECONDS = 60;
  *
  * L'appelant DOIT passer les records **combinés** outdoor + indoor/virtuel
  * (CYCLING + VIRTUAL_RIDE), best par durée (voir `WbalService.mergeBestPerDuration`).
- * Le bucket PCr (`excess = (P−CP)/(Pmax−CP)`) utilise Pmax comme borne haute
- * de la gamme anaérobie.
+ * Les apps Edge clientes utilisent Pmax comme borne haute de leur gamme
+ * anaérobie (bucket PCr).
  *
  * @returns Pmax estimé (watts), ou `null` si aucun record POWER ≤ 60 s —
  *          l'appelant expose alors `pmax: null` (aucun repli pour l'instant).
