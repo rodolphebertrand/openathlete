@@ -1,10 +1,13 @@
 import { useOwnCustomMetricsQuery } from '@/api/custom-metric';
+import { useCreateCycleMutation, useDeleteCycleMutation } from '@/api/cycle';
+import { useCreateInjuryMutation, useGetInjuriesQuery } from '@/api/injury';
 import { useGetLatestMetricsQuery, useGetMetricsQuery } from '@/api/metric';
 import { CoachMeasures } from '@/components/metrics/coach-measures';
 import {
   TrainingLoadCalculationType,
   useRecalculateAllLoadsMutation,
 } from '@/api/training-load';
+import { InjuryForm, InjuryFormValues } from '@/components/metrics/injury-form';
 import { InjuryLogsTable } from '@/components/metrics/injury-logs-table';
 import { MetricDetail } from '@/components/metrics/metric-detail';
 import { MetricList } from '@/components/metrics/metric-list';
@@ -26,12 +29,17 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useSetPageActions } from '@/hooks/use-page-actions';
 import { m } from '@/paraglide/messages';
 import { metricTypeLabelMap } from '@/utils/label-map/core/metric-type.label-map';
-import { subDays } from 'date-fns';
+import { endOfDay, format, startOfDay, subDays } from 'date-fns';
 import { Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
-import { Feature, METRIC_TYPE } from '@openathlete/shared';
+import {
+  CYCLE_KIND,
+  type Cycle,
+  Feature,
+  METRIC_TYPE,
+} from '@openathlete/shared';
 
 /** Enough for the 60 values of a baseline, without years of daily data */
 const LIST_WINDOW_DAYS = 120;
@@ -45,6 +53,13 @@ export function MetricsView({ athleteId }: P) {
   const [chosen, setChosen] = useState<METRIC_TYPE | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isQuickEntryOpen, setIsQuickEntryOpen] = useState(false);
+  const [tab, setTab] = useState('tracking');
+  const [isInjuryFormOpen, setIsInjuryFormOpen] = useState(false);
+  const createInjury = useCreateInjuryMutation(athleteId);
+  const createCycle = useCreateCycleMutation();
+  const deleteCycle = useDeleteCycleMutation();
+  // Suggestions for the body part field: what the athlete logged before
+  const { data: injuries = [] } = useGetInjuriesQuery(athleteId);
 
   const from = useMemo(
     () => subDays(new Date(), LIST_WINDOW_DAYS).toISOString().slice(0, 10),
@@ -76,6 +91,7 @@ export function MetricsView({ athleteId }: P) {
 
   const openQuickEntry = useCallback(() => setIsQuickEntryOpen(true), []);
   const recalculate = useRecalculateAllLoadsMutation();
+  const openInjuryForm = useCallback(() => setIsInjuryFormOpen(true), []);
   /** Recompute every load entry (all calculation types) with current metrics */
   const recalculateLoads = useCallback(async () => {
     if (recalculate.isPending) return;
@@ -100,16 +116,25 @@ export function MetricsView({ athleteId }: P) {
       toast.error(m.metrics_save_failed());
     }
   }, [recalculate]);
+  // The action follows the active tab: enter values on tracking, add an
+  // injury entry on the injuries tab; recalculate-loads stays available too
   const actions = useMemo(
-    () => [
-      { label: m.metrics_enter_values(), icon: Plus, onClick: openQuickEntry },
-      {
-        label: m.metrics_recalculate_loads(),
-        icon: RefreshCw,
-        onClick: recalculateLoads,
-      },
-    ],
-    [openQuickEntry, recalculateLoads],
+    () =>
+      tab === 'injuries'
+        ? [{ label: m.injury_add(), icon: Plus, onClick: openInjuryForm }]
+        : [
+            {
+              label: m.metrics_enter_values(),
+              icon: Plus,
+              onClick: openQuickEntry,
+            },
+            {
+              label: m.metrics_recalculate_loads(),
+              icon: RefreshCw,
+              onClick: recalculateLoads,
+            },
+          ],
+    [tab, openQuickEntry, openInjuryForm, recalculateLoads],
   );
   useSetPageActions(actions);
 
@@ -119,6 +144,55 @@ export function MetricsView({ athleteId }: P) {
         firstName: athlete?.user?.firstName || '',
         lastName: athlete?.user?.lastName || '',
       });
+
+  /**
+   * The entry and, when the athlete asked for it, the period on the calendar
+   * in the same step: the log records the injury, the period blocks training.
+   * The period is created first, so an injury row never promises a block that
+   * then failed.
+   */
+  const submitInjury = async (values: InjuryFormValues) => {
+    // Read once, before the period: the message names the day it runs to
+    const until = new Date(values.until ?? Date.now());
+    let block: Cycle | undefined;
+    if (values.blockTraining) {
+      try {
+        block = await createCycle.mutateAsync({
+          name: values.location,
+          description: values.context,
+          kind: CYCLE_KIND.INJURY,
+          startDate: startOfDay(new Date()),
+          endDate: endOfDay(until),
+          athleteId,
+        });
+      } catch {
+        toast.error(m.failed_to_create_cycle());
+        return;
+      }
+    }
+    try {
+      await createInjury.mutateAsync({
+        location: values.location,
+        painOutOf10: values.painOutOf10,
+        status: values.status,
+        context: values.context,
+      });
+      toast.success(
+        values.blockTraining
+          ? m.injury_logged_with_block({ date: format(until, 'dd/MM/yyyy') })
+          : m.injury_logged(),
+      );
+      setIsInjuryFormOpen(false);
+    } catch {
+      // Trying again creates the period again
+      if (block) deleteCycle.mutate(block.cycleId);
+      toast.error(m.injury_create_failed());
+    }
+  };
+
+  const knownLocations = [
+    ...new Set(injuries.map((injury) => injury.location)),
+  ];
 
   const detail = selected && (
     <MetricDetail
@@ -135,12 +209,16 @@ export function MetricsView({ athleteId }: P) {
     <div className="w-full space-y-5 p-4 md:p-8">
       <div className="flex items-center justify-between gap-2">
         <PageTitle desktopOnly>{pageTitle}</PageTitle>
+        {/* Desktop: tab-aware action (enter values / add injury) + recalculate loads */}
         <div className="hidden items-center gap-2 md:flex">
-          <Button onClick={openQuickEntry}>
+          <Button onClick={actions[0].onClick}>
             <Plus className="mr-2 h-4 w-4" />
-            {m.metrics_enter_values()}
+            {actions[0].label}
           </Button>
-          <Button onClick={recalculateLoads} disabled={recalculate.isPending}>
+          <Button
+            onClick={recalculateLoads}
+            disabled={recalculate.isPending}
+          >
             <RefreshCw
               className={
                 recalculate.isPending
@@ -153,13 +231,17 @@ export function MetricsView({ athleteId }: P) {
         </div>
       </div>
 
-      <Tabs defaultValue="tracking" className="gap-4">
+      <Tabs value={tab} onValueChange={setTab} className="gap-4">
         <TabsList>
           <TabsTrigger value="tracking">{m.metrics_tab_tracking()}</TabsTrigger>
           {!nights.hidden && (
             <TabsTrigger value="nights" className="gap-1.5">
               {m.metrics_tab_nights()}
-              <EarlyAccessChip feature={Feature.SLEEP_NIGHTS} />
+              {/* On a phone it would push the other tabs out: the tab says it */}
+              <EarlyAccessChip
+                feature={Feature.SLEEP_NIGHTS}
+                className="max-md:hidden"
+              />
             </TabsTrigger>
           )}
           <TabsTrigger value="injuries">{m.injury_logs()}</TabsTrigger>
@@ -192,6 +274,10 @@ export function MetricsView({ athleteId }: P) {
         </TabsContent>
 
         <TabsContent value="nights">
+          <EarlyAccessChip
+            feature={Feature.SLEEP_NIGHTS}
+            className="mb-3 md:hidden"
+          />
           <FeatureGate feature={Feature.SLEEP_NIGHTS} place="metrics-nights">
             <SleepNight athleteId={athleteId} />
           </FeatureGate>
@@ -225,6 +311,17 @@ export function MetricsView({ athleteId }: P) {
         latest={latest}
         athleteId={athleteId}
       />
+
+      <Dialog open={isInjuryFormOpen} onOpenChange={setIsInjuryFormOpen}>
+        <DialogContent>
+          <DialogTitle>{m.injury_add()}</DialogTitle>
+          <InjuryForm
+            locations={knownLocations}
+            isLoading={createInjury.isPending || createCycle.isPending}
+            onSubmit={submitInjury}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

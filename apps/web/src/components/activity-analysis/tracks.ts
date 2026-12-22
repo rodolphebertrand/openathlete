@@ -17,6 +17,11 @@ export type TrackKey =
   | 'altitude'
   | 'cadence'
   | 'temperature'
+  | 'verticalOscillation'
+  | 'verticalRatio'
+  | 'stepLength'
+  | 'respiration'
+  | 'stanceTime'
   | 'dfaAlpha1';
 
 export type ChartRow = { index: number; x: number; time: number } & Partial<
@@ -75,6 +80,11 @@ export function sportTrackOrder(sport: SPORT_TYPE): TrackKey[] {
     'dfaAlpha1',
     'altitude',
     'cadence',
+    'verticalOscillation',
+    'verticalRatio',
+    'stepLength',
+    'respiration',
+    'stanceTime',
     'power',
     'temperature',
   ];
@@ -181,6 +191,11 @@ export function buildChartRows(
     altitude: stream.altitude,
     cadence: stream.cadence?.map((v) => v * factor),
     temperature: stream.temp,
+    verticalOscillation: stream.verticalOscillation,
+    verticalRatio: stream.verticalRatio,
+    stepLength: stream.stepLength,
+    respiration: stream.respiration,
+    stanceTime: stream.stanceTime,
     dfaAlpha1: stream.dfaAlpha1,
   };
 

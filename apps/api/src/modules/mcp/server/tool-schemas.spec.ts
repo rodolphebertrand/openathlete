@@ -16,6 +16,7 @@ import {
 import type { ToolDeps } from './tools/deps';
 import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerExerciseTools } from './tools/exercise.tools';
+import { registerInjuryWriteTools } from './tools/injury-write.tools';
 import { registerLoadTools } from './tools/load.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
 
@@ -37,6 +38,8 @@ async function listTools(healthFree = false) {
     registerCalendarReadTools,
     registerCalendarWriteTools,
     registerExerciseTools,
+    // The factory leaves the injury log out of the health-free profile
+    ...(healthFree ? [] : [registerInjuryWriteTools]),
     registerLoadTools,
     registerCoachTools,
     registerCoachWriteTools,

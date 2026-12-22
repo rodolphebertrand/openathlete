@@ -41,6 +41,11 @@ const TRACK_COLORS: Record<TrackKey, string> = {
   altitude: '#10b981',
   cadence: '#ec4899',
   temperature: '#f97316',
+  verticalOscillation: '#6366f1',
+  verticalRatio: '#14b8a6',
+  stepLength: '#a855f7',
+  respiration: '#0ea5e9',
+  stanceTime: '#84cc16',
   dfaAlpha1: '#06b6d4',
 };
 
@@ -380,7 +385,7 @@ export function ActivityStreamsChart({
                   : baseYDomain;
             return (
               <div key={track} data-track={track}>
-                <div className="flex items-baseline justify-between text-[11px] text-muted-foreground">
+                <div className="flex items-baseline justify-between text-2xs text-muted-foreground">
                   <span>{trackLabel(track)}</span>
                 </div>
                 <ChartContainer
@@ -427,7 +432,7 @@ export function ActivityStreamsChart({
                           ifOverflow="hidden"
                         />
                       ))}
-                    {/* DFA α1 — zones: >0.75 vert (aérobie/easy), 0.5-0.75 ambre (seuil LT1), <0.5 rouge (anaérobie) */}
+                    {/* DFA α1 — zones: >0.75 green (aerobic/easy), 0.5-0.75 amber (LT1 threshold), <0.5 red (anaerobic) */}
                     {track === 'dfaAlpha1' && (
                       <ReferenceArea
                         y1={0}

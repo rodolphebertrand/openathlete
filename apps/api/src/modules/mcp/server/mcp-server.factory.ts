@@ -40,6 +40,7 @@ import {
 import { ToolDeps } from './tools/deps';
 import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerExerciseTools } from './tools/exercise.tools';
+import { registerInjuryWriteTools } from './tools/injury-write.tools';
 import { registerLoadTools } from './tools/load.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
 
@@ -132,6 +133,12 @@ export class McpServerFactory {
       if (!ctx.healthFree) registerActivityWriteTools(server, ctx, this.deps);
       registerCalendarWriteTools(server, ctx, this.deps);
       registerAthleteWriteTools(server, ctx, this.deps);
+      // The injury log stays out of the health-free profile: its tools name a
+      // body part and a pain score, which is health data
+      if (!ctx.healthFree) registerInjuryWriteTools(server, ctx, this.deps);
+      // NB: registerEquipmentWriteTools (set_activity_equipment amont) non repris —
+      // la branche .157 garde equipment.tools du fork (chain/cassette/distanceOffset,
+      // multi-assign). À rebrancher si on veut l'outil write amont (voir convergence).
       registerCoachWriteTools(server, ctx, this.deps);
     }
     registerPrompts(server, ctx.can('write'), ctx.healthFree);

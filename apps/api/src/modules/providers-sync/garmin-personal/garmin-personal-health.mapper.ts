@@ -124,20 +124,6 @@ const daily = z.object({
     .transform((rows) => rows ?? []),
 });
 
-// Garmin's weight service returns a flat array of weigh-in entries. Weight is
-// reported in grams; body-composition fields stay null without a compatible scale.
-// Muscle and bone mass are intentionally NOT mapped from the Personal API: the
-// flat entries lack the explicit gram-suffixed fields the Connect+ mapper relies
-// on, and their units are unverifiable without a compatible scale.
-const weight = z.array(
-  z.object({
-    calendarDate: day,
-    weight: measurement,
-    bmi: measurement,
-    bodyFat: measurement,
-    bodyWater: measurement,
-  }),
-);
 // Daily VO2max estimates per sport. Garmin records them sporadically and each
 // sport carries its own calendar date, so a per-day query returns that day's
 // entry (generic and/or cycling) when Garmin has a fresh estimate.
@@ -163,6 +149,27 @@ const fitnessage = z.object({
   fitnessAge: number,
   lastUpdated: z.string().nullable().optional(),
 });
+
+// Garmin's weight service returns a flat array of weigh-in entries, newest
+// first, each stamped with an epoch-millisecond timestamp (`timestampGMT`, with
+// a `date` mirror). Weight is reported in grams. Only weight and BMI are
+// mapped — the body-composition percentages come back null in every real
+// response we have (no compatible scale), and nothing unproven ships; they are
+// two lines to re-add once a real capture exists. Muscle and bone mass are
+// intentionally NOT mapped from the Personal API either: the flat entries lack
+// the explicit gram-suffixed fields the official Garmin connector relies on,
+// and their units are unverifiable without a compatible scale.
+const weight = z.array(
+  z.object({
+    calendarDate: day,
+    weight: measurement,
+    bmi: measurement,
+    bodyFat: measurement,
+    bodyWater: measurement,
+    timestampGMT: z.number().nullable().optional(),
+    date: z.number().nullable().optional(),
+  }),
+);
 
 /** A night belongs to the Garmin calendar day on which it ends, not a UTC timestamp. */
 export function mapPersonalHealth(
@@ -346,19 +353,29 @@ export function mapPersonalHealth(
   if (dataset === 'weight') {
     const parsed = weight.safeParse(payload);
     if (!parsed.success) return invalid();
+    // Garmin can return several weigh-ins for one day and does NOT guarantee
+    // array order (entries arrive newest-first). The official mapper keeps the
+    // most recent, so select the entry with the greatest per-entry timestamp
+    // (`timestampGMT`, falling back to `date`, then array order) rather than the
+    // last array position.
+    let latest: (typeof parsed.data)[number] | null = null;
+    let latestTs = -Infinity;
     for (const item of parsed.data) {
       // Defensive leniency for a start=end range query: skip entries stamped on
       // another day (timezone/boundary artifacts) instead of failing the whole
       // day. If every entry is foreign the day maps to no metrics ('missing'),
       // which the service treats as a soft gap rather than a hard invalidation.
       if (!sameDay(item.calendarDate)) continue;
-      if (item.weight != null && item.weight > 0)
-        push(MetricType.WEIGHT, Math.round((item.weight / 1000) * 100) / 100);
-      if (item.bmi != null && item.bmi > 0) push(MetricType.BMI, item.bmi);
-      if (item.bodyFat != null && item.bodyFat > 0)
-        push(MetricType.BODY_FAT, item.bodyFat);
-      if (item.bodyWater != null && item.bodyWater > 0)
-        push(MetricType.BODY_WATER, item.bodyWater);
+      const ts = item.timestampGMT ?? item.date ?? 0;
+      if (ts > latestTs) {
+        latest = item;
+        latestTs = ts;
+      }
+    }
+    if (latest) {
+      if (latest.weight != null && latest.weight > 0)
+        push(MetricType.WEIGHT, Math.round((latest.weight / 1000) * 100) / 100);
+      if (latest.bmi != null && latest.bmi > 0) push(MetricType.BMI, latest.bmi);
     }
   } else if (dataset === 'fitnessAge') {
     const parsed = fitnessage.safeParse(payload);
