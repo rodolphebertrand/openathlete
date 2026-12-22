@@ -1,6 +1,11 @@
-import { INestApplication, NotFoundException } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import request from 'supertest';
+
+import {
+  ForbiddenException,
+  INestApplication,
+  NotFoundException,
+} from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 
 import { McpAuthService } from '../../mcp/auth/mcp-auth.service';
 import { DeviceAuthGuard } from '../auth/device-auth.guard';
@@ -20,7 +25,7 @@ describe('DeviceController (device API PAT)', () => {
     getSession: jest.fn(),
   };
   const auth = { authenticate: jest.fn() };
-  const PAT = 'Bearer oa_pat_test123';
+  const PAT = 'Bearer oa_at_test123';
 
   beforeAll(async () => {
     const ref = await Test.createTestingModule({
@@ -109,7 +114,10 @@ describe('DeviceController (device API PAT)', () => {
       .set('Authorization', PAT)
       .expect(200);
     expect(res.body).toEqual(day);
-    expect(sessions.getTodaySessions).toHaveBeenCalledWith(12);
+    expect(sessions.getTodaySessions).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 1 }),
+      12,
+    );
   });
 
   it('renvoie une séance par id', async () => {
@@ -131,7 +139,11 @@ describe('DeviceController (device API PAT)', () => {
       .set('Authorization', PAT)
       .expect(200);
     expect(res.body).toEqual(session);
-    expect(sessions.getSession).toHaveBeenCalledWith(12, 7);
+    expect(sessions.getSession).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 1 }),
+      12,
+      7,
+    );
   });
 
   it("répond 404 si la séance demandée n'existe pas", async () => {
@@ -146,5 +158,19 @@ describe('DeviceController (device API PAT)', () => {
       .get('/device/session/999')
       .set('Authorization', PAT)
       .expect(404);
+  });
+
+  it('répond 403 pour un athleteId tiers non autorisé', async () => {
+    auth.authenticate.mockResolvedValue({
+      user: { userId: 1, athlete: { athleteId: 12 } },
+      scopes: ['read'],
+    });
+    sessions.getTodaySessions.mockRejectedValue(
+      new ForbiddenException('Not allowed to access this athlete'),
+    );
+    await request(app.getHttpServer())
+      .get('/device/today-session?athleteId=999')
+      .set('Authorization', PAT)
+      .expect(403);
   });
 });

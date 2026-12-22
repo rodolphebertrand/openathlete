@@ -1,5 +1,9 @@
 import { MetricOrigin } from '@openathlete/database';
-import { type BestRecordDto, METRIC_TYPE, RECORD_TYPE } from '@openathlete/shared';
+import {
+  type BestRecordDto,
+  METRIC_TYPE,
+  RECORD_TYPE,
+} from '@openathlete/shared';
 
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
@@ -14,7 +18,12 @@ const athlete: AuthUser = {
   coachAthletes: [],
 };
 
-const base = { recordId: 1, date: new Date(), eventId: null, activityName: null };
+const base = {
+  recordId: 1,
+  date: new Date(),
+  eventId: null,
+  activityName: null,
+};
 const power = (duration: number, watts: number): BestRecordDto => ({
   ...base,
   type: RECORD_TYPE.POWER,
@@ -23,10 +32,10 @@ const power = (duration: number, watts: number): BestRecordDto => ({
   value: watts,
 });
 
-// Bests « à la Rodolphe » : courte durée (5 s → Pmax) + soutenue (300–1200 s →
+// Bests combinés : courte durée (5 s → Pmax) + soutenue (300–1200 s →
 // CP/W' 2P). Les valeurs 300/600/1200 donnent CP≈267 W, W'≈22,5 kJ ; le 5 s
 // donne Pmax≈946 W.
-const rodolpheBests: BestRecordDto[] = [
+const mergedBests: BestRecordDto[] = [
   power(5, 946.4),
   power(15, 767.6),
   power(300, 333.6),
@@ -36,14 +45,18 @@ const rodolpheBests: BestRecordDto[] = [
 
 type MetricMap = Partial<Record<string, { value: number } | null>>;
 
-function setup(metricByType: MetricMap, records: BestRecordDto[] = rodolpheBests) {
+function setup(
+  metricByType: MetricMap,
+  records: BestRecordDto[] = mergedBests,
+) {
   const findFirst = jest.fn(
-    async ({ where }: { where: { type: string } }) => metricByType[where.type] ?? null,
+    async ({ where }: { where: { type: string } }) =>
+      metricByType[where.type] ?? null,
   );
   const upsert = jest.fn(
-    async (
-      _args: { create: { type: string; origin: string; athleteId: number } },
-    ) => ({}),
+    async (_: {
+      create: { type: string; origin: string; athleteId: number };
+    }) => ({}),
   );
   const prisma = { athleteMetric: { findFirst, upsert } };
   const recordService = { getRecords: jest.fn(async () => records) };
@@ -56,7 +69,9 @@ function setup(metricByType: MetricMap, records: BestRecordDto[] = rodolpheBests
 
 // Metric types handed to persistEstimates, in call order (CP, W', Pmax).
 const persistedTypes = (upsert: ReturnType<typeof setup>['upsert']): string[] =>
-  upsert.mock.calls.map((call) => (call[0] as { create: { type: string } }).create.type);
+  upsert.mock.calls.map(
+    (call) => (call[0] as { create: { type: string } }).create.type,
+  );
 
 describe('WbalService.getDeviceParameters', () => {
   it('estime cp/wprime/pmax et lit ftp/lthr quand aucun override', async () => {
@@ -110,7 +125,13 @@ describe('WbalService.getDeviceParameters', () => {
       [],
     );
     const p = await service.getDeviceParameters(athlete, 12);
-    expect(p).toEqual({ ftp: null, cp: null, wprime: null, pmax: null, lthr: null });
+    expect(p).toEqual({
+      ftp: null,
+      cp: null,
+      wprime: null,
+      pmax: null,
+      lthr: null,
+    });
   });
 });
 
@@ -130,7 +151,9 @@ describe('WbalService.persistEstimates (via getDeviceParameters)', () => {
       METRIC_TYPE.PMAX_CYCLING,
     ]);
     for (const call of upsert.mock.calls) {
-      const { create } = call[0] as { create: { origin: string; athleteId: number } };
+      const { create } = call[0] as {
+        create: { origin: string; athleteId: number };
+      };
       expect(create.origin).toBe(MetricOrigin.ESTIMATED);
       expect(create.athleteId).toBe(12);
     }

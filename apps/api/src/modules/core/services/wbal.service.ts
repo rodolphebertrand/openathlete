@@ -27,8 +27,8 @@ const RECORD_WINDOW_YEARS = 3;
  * - `ftp`    : FTP_CYCLING metric (no auto-estimate for FTP).
  * - `cp`     : CRITICAL_POWER_CYCLING override, else 2P estimate.
  * - `wprime` : W_PRIME_CYCLING override, else 2P estimate.
- * - `pmax`   : best-5s estimate (option A). Override PMAX_CYCLING à venir
- *              (étape 1.3 — requiert une migration Prisma, enum MetricType).
+ * - `pmax`   : best short-duration estimate (option A); the PMAX_CYCLING
+ *            metric provides the manual override (manual entry wins).
  * - `lthr`   : HR_THRESHOLD metric (no auto-estimate for LTHR).
  */
 export interface DeviceParameters {
@@ -142,6 +142,10 @@ export class WbalService {
    * only for parameters that resolved to no existing metric. Manual entries
    * (origin MANUAL) always take precedence and are never touched here. Upsert
    * guards the (athlete, type, date) key against concurrent first-resolves.
+   *
+   * Edge case: latestMetric treats a manual pin <= 0 as "no pin", so a
+   * same-day estimate overwrites a nonsensical pin — intended, a bad pin must
+   * not block re-estimation.
    */
   private async persistEstimates(
     athleteId: number,
