@@ -1,6 +1,10 @@
+import { ForbiddenException } from '@nestjs/common';
+
+import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 
 import { DeviceSessionService } from './device-session.service';
+import { RecordService } from './record.service';
 
 type FindManyArgs = {
   where: {
@@ -10,14 +14,24 @@ type FindManyArgs = {
   };
 };
 
+const user = { userId: 1 } as unknown as AuthUser;
+
 function setup(timeZone: string | null, athleteExists = true) {
   const findUnique = jest.fn(async () =>
     athleteExists ? { user: { timeZone } } : null,
   );
   const findMany = jest.fn(async (_: FindManyArgs) => []);
   const prisma = { athlete: { findUnique }, event: { findMany } };
-  const service = new DeviceSessionService(prisma as unknown as PrismaService);
-  return { service, findUnique, findMany };
+  const records = {
+    targetAthleteId: jest.fn(
+      async (_u: AuthUser, athleteId: number) => athleteId,
+    ),
+  };
+  const service = new DeviceSessionService(
+    prisma as unknown as PrismaService,
+    records as unknown as RecordService,
+  );
+  return { service, findUnique, findMany, records };
 }
 
 const bounds = (
@@ -38,7 +52,7 @@ describe('DeviceSessionService.getTodaySessions — athlete-timezone day boundar
     jest.setSystemTime(new Date('2026-12-21T19:30:00-05:00'));
     const { service, findMany } = setup('America/Toronto');
 
-    await service.getTodaySessions(12);
+    await service.getTodaySessions(user, 12);
 
     const { gte, lt } = bounds(findMany);
     // Local midnight Dec 21 EST = 05:00Z; next local midnight Dec 22 = 05:00Z.
@@ -54,7 +68,7 @@ describe('DeviceSessionService.getTodaySessions — athlete-timezone day boundar
     jest.setSystemTime(new Date('2026-12-21T19:30:00-05:00'));
     const { service, findMany } = setup(null);
 
-    await service.getTodaySessions(12);
+    await service.getTodaySessions(user, 12);
 
     const { gte, lt } = bounds(findMany);
     expect(gte.toISOString()).toBe('2026-12-22T00:00:00.000Z');
@@ -66,7 +80,7 @@ describe('DeviceSessionService.getTodaySessions — athlete-timezone day boundar
     jest.setSystemTime(new Date('2026-12-21T12:00:00-05:00'));
     const { service, findMany } = setup(null, false);
 
-    await service.getTodaySessions(999);
+    await service.getTodaySessions(user, 999);
 
     const { gte, lt } = bounds(findMany);
     expect(gte.toISOString()).toBe('2026-12-21T00:00:00.000Z');
@@ -80,7 +94,7 @@ describe('DeviceSessionService.getTodaySessions — athlete-timezone day boundar
     jest.setSystemTime(new Date('2026-03-08T12:00:00-04:00'));
     const { service, findMany } = setup('America/Toronto');
 
-    await service.getTodaySessions(12);
+    await service.getTodaySessions(user, 12);
 
     const { gte, lt } = bounds(findMany);
     expect(gte.toISOString()).toBe('2026-03-08T05:00:00.000Z');
@@ -90,11 +104,25 @@ describe('DeviceSessionService.getTodaySessions — athlete-timezone day boundar
   it('looks the timezone up by athleteId with the expected select', async () => {
     const { service, findUnique } = setup('America/Toronto');
 
-    await service.getTodaySessions(42);
+    await service.getTodaySessions(user, 42);
 
     expect(findUnique).toHaveBeenCalledWith({
       where: { athleteId: 42 },
       select: { user: { select: { timeZone: true } } },
     });
+  });
+});
+
+describe('DeviceSessionService — athlete scoping (CASL)', () => {
+  it('propage le 403 de targetAthleteId sans lire les séances', async () => {
+    const { service, findMany, records } = setup('America/Toronto');
+    records.targetAthleteId.mockRejectedValueOnce(
+      new ForbiddenException('Not allowed to access this athlete'),
+    );
+
+    await expect(service.getTodaySessions(user, 999)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(findMany).not.toHaveBeenCalled();
   });
 });

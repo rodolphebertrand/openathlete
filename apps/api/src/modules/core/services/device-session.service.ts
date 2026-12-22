@@ -6,7 +6,10 @@ import {
   validTimeZone,
   zonedClock,
 } from 'src/common/utils/time-zone';
+import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
+
+import { RecordService } from './record.service';
 
 /** A single workout step, flattened for Edge devices. */
 export interface DeviceSessionStep {
@@ -113,12 +116,17 @@ const SESSION_INCLUDE = {
  * Read-only session lookup for Edge devices (PAT auth). Returns the athlete's
  * training sessions for today, or a single session by id, flattened to
  * { id, name, sport, description, workoutSteps } for Intervals-Workout-style
- * apps. Scoped by athleteId (no CASL) — same posture as the device power
- * parameters endpoint.
+ * apps. Scoped and authorized by athleteId: every read goes through
+ * RecordService.targetAthleteId, which enforces the same CASL check as
+ * /device/parameters — a PAT can only reach its own athlete's plan unless
+ * the token owner may read that athlete (coach case).
  */
 @Injectable()
 export class DeviceSessionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly records: RecordService,
+  ) {}
 
   /**
    * Today's TRAINING sessions, earliest first. The day boundary follows the
@@ -126,7 +134,11 @@ export class DeviceSessionService {
    * a 12:00 session in Montreal stays visible until local midnight, not until
    * 19:00 UTC — otherwise the app shows a silent rest every evening.
    */
-  async getTodaySessions(athleteId: number): Promise<DeviceSession[]> {
+  async getTodaySessions(
+    user: AuthUser,
+    athleteId: number,
+  ): Promise<DeviceSession[]> {
+    await this.records.targetAthleteId(user, athleteId);
     const athlete = await this.prisma.athlete.findUnique({
       where: { athleteId },
       select: { user: { select: { timeZone: true } } },
@@ -148,8 +160,13 @@ export class DeviceSessionService {
     return events.map((event) => DeviceSessionService.toSession(event));
   }
 
-  /** A single TRAINING session by id, scoped to the athlete. */
-  async getSession(athleteId: number, eventId: number): Promise<DeviceSession> {
+  /** A single TRAINING session by id, scoped and authorized to the athlete. */
+  async getSession(
+    user: AuthUser,
+    athleteId: number,
+    eventId: number,
+  ): Promise<DeviceSession> {
+    await this.records.targetAthleteId(user, athleteId);
     const event = await this.prisma.event.findFirst({
       where: { eventId, athleteId, type: 'TRAINING' },
       include: SESSION_INCLUDE,

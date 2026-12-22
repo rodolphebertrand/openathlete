@@ -14,19 +14,17 @@ const PMAX_MAX_DURATION_SECONDS = 60;
  * Estime le Pmax (puissance maximale, en watts) à partir des bests de puissance
  * sur les durées courtes.
  *
- * **Option A** (validée par Rodolphe le 20/12/2026) : Pmax = meilleure puissance
- * sur courte durée (≤ 60 s), PAS un fit Monod–Scherrer 3P conjoint — afin de ne
- * pas faire bouger le CP/W' validé (22,5 kJ, voir `estimateWbalParameters`).
+ * **Option A** : Pmax = meilleure puissance sur courte durée (≤ 60 s), PAS un
+ * fit Monod–Scherrer 3P conjoint — afin de ne pas faire bouger le CP/W'
+ * (voir `estimateWbalParameters`).
  *
  * L'appelant DOIT passer les records **combinés** outdoor + indoor/virtuel
  * (CYCLING + VIRTUAL_RIDE), best par durée (voir `WbalService.mergeBestPerDuration`).
+ * Le bucket PCr (`excess = (P−CP)/(Pmax−CP)`) utilise Pmax comme borne haute
+ * de la gamme anaérobie.
  *
- * Pour Rodolphe : best 5 s = 946 W (matche le `p_max` 936 W d'Intervals.icu et le
- * commentaire AdaptiveRide « 946 W, meilleur effort 5-10 s réel »). Le bucket PCr
- * (`excess = (P−CP)/(Pmax−CP)`) l'utilise comme borne haute de la gamme anaérobie.
- *
- * @returns Pmax estimé (watts), ou `null` si aucun record POWER ≤ 60 s (l'appelant
- *          retombe alors sur un repli, ex. 3×FTP).
+ * @returns Pmax estimé (watts), ou `null` si aucun record POWER ≤ 60 s —
+ *          l'appelant expose alors `pmax: null` (aucun repli pour l'instant).
  */
 export function estimatePmax(records: BestRecordDto[]): number | null {
   let pmax: number | null = null;

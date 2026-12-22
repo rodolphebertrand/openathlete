@@ -32,10 +32,10 @@ const power = (duration: number, watts: number): BestRecordDto => ({
   value: watts,
 });
 
-// Bests « à la Rodolphe » : courte durée (5 s → Pmax) + soutenue (300–1200 s →
+// Bests combinés : courte durée (5 s → Pmax) + soutenue (300–1200 s →
 // CP/W' 2P). Les valeurs 300/600/1200 donnent CP≈267 W, W'≈22,5 kJ ; le 5 s
 // donne Pmax≈946 W.
-const rodolpheBests: BestRecordDto[] = [
+const mergedBests: BestRecordDto[] = [
   power(5, 946.4),
   power(15, 767.6),
   power(300, 333.6),
@@ -47,7 +47,7 @@ type MetricMap = Partial<Record<string, { value: number } | null>>;
 
 function setup(
   metricByType: MetricMap,
-  records: BestRecordDto[] = rodolpheBests,
+  records: BestRecordDto[] = mergedBests,
 ) {
   const findFirst = jest.fn(
     async ({ where }: { where: { type: string } }) =>

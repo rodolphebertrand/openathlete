@@ -25,8 +25,13 @@ import { WbalService } from '../services/wbal.service';
 /**
  * Read-only API for Edge devices (AdaptiveRide, Intervals Workout clones).
  * Authenticated by a personal access token (see DeviceAuthGuard), never a web
- * session. Phase 1 exposes the effective power parameters; session endpoints
- * (today / by id) land in a later phase.
+ * session. Exposes the effective power parameters and the training sessions
+ * (today / by id).
+ *
+ * `?athleteId` is accepted for coaches managing several athletes; without it
+ * the token's own athlete is used. Access is CASL-checked per athlete
+ * (RecordService.targetAthleteId) — a token only reaches athletes its owner
+ * may read.
  */
 @ApiTags('Device')
 @Controller('device')
@@ -92,7 +97,7 @@ export class DeviceController {
         'No athlete is associated with this access token',
       );
     }
-    return this.sessions.getTodaySessions(aid);
+    return this.sessions.getTodaySessions(user, aid);
   }
 
   @Get('session/:id')
@@ -123,6 +128,6 @@ export class DeviceController {
         'No athlete is associated with this access token',
       );
     }
-    return this.sessions.getSession(aid, id);
+    return this.sessions.getSession(user, aid, id);
   }
 }
