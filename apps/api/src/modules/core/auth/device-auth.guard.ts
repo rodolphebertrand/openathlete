@@ -12,7 +12,7 @@ import { TOKEN_PREFIX } from '../../mcp/auth/tokens';
 
 /**
  * Protects the device API (Edge apps such as AdaptiveRide / Intervals Workout)
- * with a personal access token: the `Bearer oa_at_…` issued by OA's OAuth
+ * with a personal access token: the `Bearer oa_pat_…` issued by OA's OAuth
  * connections for the MCP resource, carrying the `read` scope. There is no web
  * session here — a device only ever presents a PAT, so any other credential is
  * refused (unlike the activity-import API, which also accepts a session).
@@ -27,10 +27,10 @@ export class DeviceAuthGuard implements CanActivate {
     const response = http.getResponse<Response>();
     const header = request.headers.authorization;
 
-    if (!header?.startsWith(`Bearer ${TOKEN_PREFIX.access}`)) {
+    if (!header?.startsWith(`Bearer ${TOKEN_PREFIX.personal}`)) {
       response.setHeader('WWW-Authenticate', 'Bearer scope="read"');
       throw new UnauthorizedException(
-        'A personal access token (Bearer oa_at_…) with the read scope is required',
+        'A personal access token (Bearer oa_pat_…) with the read scope is required',
       );
     }
 

@@ -25,7 +25,7 @@ describe('DeviceController (device API PAT)', () => {
     getSession: jest.fn(),
   };
   const auth = { authenticate: jest.fn() };
-  const PAT = 'Bearer oa_at_test123';
+  const PAT = 'Bearer oa_pat_test123';
 
   beforeAll(async () => {
     const ref = await Test.createTestingModule({
