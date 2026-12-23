@@ -8,6 +8,7 @@ import { MonitoringModule } from '../monitoring/monitoring.module';
 import { ProvidersSyncModule } from '../providers-sync/providers-sync.module';
 import { QueueModule } from '../queue';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { DeviceAuthGuard } from './auth/device-auth.guard';
 import { EventController } from './controllers';
 import { ActivityDuplicatesController } from './controllers/activity-duplicates.controller';
 import { ActivityFeedbackController } from './controllers/activity-feedback.controller';
@@ -15,6 +16,7 @@ import { AthleteController } from './controllers/athlete.controller';
 import { CoachNoteController } from './controllers/coach-note.controller';
 import { CoachController } from './controllers/coach.controller';
 import { CycleController } from './controllers/cycle.controller';
+import { DeviceController } from './controllers/device.controller';
 import { EquipmentController } from './controllers/equipment.controller';
 import { EventTemplateFolderController } from './controllers/event-template-folder.controller';
 import { EventTemplateController } from './controllers/event-template.controller';
@@ -51,6 +53,7 @@ import { CoachService } from './services/coach.service';
 import { ConnectNudgeService } from './services/connect-nudge.service';
 import { CustomExerciseService } from './services/custom-exercise.service';
 import { DemoAthleteService } from './services/demo-athlete.service';
+import { DeviceSessionService } from './services/device-session.service';
 import { EquipmentService } from './services/equipment.service';
 import { EventBatchService } from './services/event-batch.service';
 import { EventBulkService } from './services/event-bulk.service';
@@ -119,6 +122,7 @@ import { YearReviewService } from './services/year-review.service';
     TrainingLoadController,
     CycleController,
     ManualFitImportController,
+    DeviceController,
   ],
   providers: [
     LabTeaserService,
@@ -142,6 +146,8 @@ import { YearReviewService } from './services/year-review.service';
     YearReviewService,
     RecordService,
     WbalService,
+    DeviceSessionService,
+    DeviceAuthGuard,
     EquipmentService,
     CoachNoteService,
     InjuryService,

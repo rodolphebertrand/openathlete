@@ -187,8 +187,11 @@ export class RecordService {
     private readonly abilities: CaslAbilityFactory,
   ) {}
 
-  /** The athlete whose records the user asked for, once allowed to read them. */
-  private async targetAthleteId(
+  /**
+   * The athlete whose records the user asked for, once allowed to read them.
+   * Public so the device session endpoints enforce the same athlete scoping.
+   */
+  async targetAthleteId(
     user: AuthUser,
     athleteId?: Athlete['athleteId'],
   ): Promise<number> {

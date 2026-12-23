@@ -12,6 +12,7 @@ import {
   Athlete,
   AthleteMetric,
   ConnectorProvider,
+  MetricOrigin,
   MetricType,
 } from '@openathlete/database';
 import {
@@ -225,11 +226,13 @@ export class MetricService {
           where: {
             athleteMetricId: existingMetric.athleteMetricId,
           },
-          // A value typed in replaces the imported one: it is no longer theirs
+          // A value typed in replaces the imported/estimated one: it is now
+          // manually entered (origin MANUAL), no longer provider-owned.
           data: {
             value: dto.value,
             notes: dto.notes,
             source: null,
+            origin: MetricOrigin.MANUAL,
           },
         }),
       );
