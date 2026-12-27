@@ -21,6 +21,7 @@ import { StatisticsService } from 'src/modules/core/services/statistics.service'
 import { TrainingLoadService } from 'src/modules/core/services/training-load.service';
 import { TrainingPlanLibraryService } from 'src/modules/core/services/training-plan-library.service';
 import { TrainingZoneService } from 'src/modules/core/services/training-zone.service';
+import { WbalService } from 'src/modules/core/services/wbal.service';
 import { EventCommentService } from 'src/modules/messages/services/event-comment.service';
 import { MessageThreadService } from 'src/modules/messages/services/message-thread.service';
 import { MessageService } from 'src/modules/messages/services/message.service';
@@ -83,6 +84,7 @@ export class McpServerFactory {
     equipment: EquipmentService,
     config: ConfigService<ApiEnvSchemaType, true>,
     plans: TrainingPlanLibraryService,
+    wbal: WbalService,
   ) {
     this.deps = {
       prisma,
@@ -106,6 +108,7 @@ export class McpServerFactory {
       equipment,
       config,
       plans,
+      wbal,
     };
   }
 

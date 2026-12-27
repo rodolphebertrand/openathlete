@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
 import { Prisma, SportType } from '@openathlete/database';
-import { CompressedActivityStream, isClubStaff } from '@openathlete/shared';
+import {
+  CompressedActivityStream,
+  isClubStaff,
+  supportsCyclingAnalysis,
+  wbalStream,
+} from '@openathlete/shared';
 
 import { formatZoned, zonedClock } from 'src/common/utils/time-zone';
 import { accessibleBy } from 'src/modules/auth/services/casl-prisma';
@@ -578,6 +583,200 @@ export const registerCalendarReadTools: ToolRegistrar = (server, ctx, deps) => {
           }),
           // Garmin's attribution, which its data keeps through an API
           ...(source && { source, attribution: GARMIN_ATTRIBUTION }),
+        };
+      }),
+  );
+
+  /** Output of the W'bal curve: a series in kJ and the parameters it came from */
+  const wbalCurveOutput = z.object({
+    eventId: z.number().int(),
+    sport: z.string().describe('Sport of the activity'),
+    start: z
+      .string()
+      .describe(
+        "Activity start; also the date the W'bal parameters were taken as of",
+      ),
+    intervalSeconds: z
+      .number()
+      .int()
+      .describe('Seconds each point averages (widened to stay under the cap)'),
+    window: z.object({
+      fromSeconds: z.number().describe('Window start, seconds from the start'),
+      toSeconds: z.number().describe('Window end, seconds from the start'),
+    }),
+    points: z.number().int(),
+    t: z
+      .array(z.number())
+      .describe('Start of each interval, seconds from the activity start'),
+    wbal: z
+      .array(z.number().nullable())
+      .nullable()
+      .describe(
+        "W'bal in kJ at each point (exact exponential-decay model); null where an interval holds no sample, or the whole series null when CP or W' is not entered for that date",
+      ),
+    parameters: z.object({
+      cp: z
+        .number()
+        .nullable()
+        .describe('Critical Power in W, as of the activity date'),
+      wPrime: z
+        .number()
+        .nullable()
+        .describe("W' in kJ, as of the activity date"),
+      asOf: z.string(),
+    }),
+    note: z.string().optional(),
+  });
+
+  registerTool(
+    server,
+    'get_wbal_curve',
+    {
+      title: "W'bal curve",
+      description: `W'bal (W-prime balance) over an activity, in kJ: the exact exponential-decay/recharge model from the athlete's Critical Power (W) and W' (kJ), each taken as of the activity's date — a plan entered later never changes a past curve. Cycling sports with a power stream only. The whole series is null when CP or W' isn't entered for that date. Window and interval work like get_activity_streams (default 30 s, at most ${MAX_STREAM_POINTS} points).`,
+      inputSchema: {
+        eventId: z.number().int().describe('eventId of a done activity'),
+        intervalSeconds: z
+          .number()
+          .int()
+          .min(1)
+          .max(600)
+          .default(30)
+          .describe('Seconds each point averages'),
+        fromSeconds: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Start of the window to return, seconds from the start'),
+        toSeconds: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe('End of the window to return, seconds from the start'),
+      },
+      outputSchema: wbalCurveOutput,
+      annotations: READ_ONLY,
+    },
+    ({ eventId, intervalSeconds, fromSeconds, toSeconds }) =>
+      run(wbalCurveOutput, async () => {
+        const { scope, event } = await readEvent(eventId);
+        const activity = event.activity;
+        if (!activity)
+          throw new ToolError(
+            `Event ${eventId} is not an activity: use get_session for planned sessions.`,
+          );
+        if (!supportsCyclingAnalysis(activity.sport, 'wbal'))
+          throw new ToolError(
+            `W'bal is only computed for cycling sports; this activity is ${activity.sport}.`,
+          );
+        if (
+          fromSeconds !== undefined &&
+          toSeconds !== undefined &&
+          toSeconds <= fromSeconds
+        )
+          throw new ToolError('toSeconds must come after fromSeconds.');
+        const { stream } = await prisma.eventActivity.findUniqueOrThrow({
+          where: { eventActivityId: activity.eventActivityId },
+          select: { stream: true },
+        });
+        if (!stream)
+          throw new ToolError(
+            "This activity has no recorded stream, so it has no W'bal curve.",
+          );
+        const { watts, time } = uncompressActivityStream(
+          Object.fromEntries(
+            Object.entries(stream as CompressedActivityStream).filter(
+              ([key]) => key === 'time' || key === 'watts',
+            ),
+          ) as CompressedActivityStream,
+        );
+        if (
+          watts === undefined ||
+          time === undefined ||
+          watts.length === 0 ||
+          time.length === 0
+        )
+          throw new ToolError(
+            "This activity has no power stream, so it has no W'bal.",
+          );
+
+        const start = formatZoned(event.startDate, scope.timeZone);
+        const endSec = Math.max(0, Math.round(time[time.length - 1] - time[0]));
+        if (fromSeconds !== undefined && fromSeconds > endSec)
+          throw new ToolError(
+            `The window starts after the activity ends (${endSec} s).`,
+          );
+        // Date-aware parameters: the plan in force on the day of the activity
+        const params = await deps.wbal.getParameters(
+          scope.athleteId,
+          event.startDate,
+        );
+        if (
+          !params ||
+          !Number.isFinite(params.cp) ||
+          !Number.isFinite(params.wPrime)
+        )
+          return {
+            eventId,
+            sport: activity.sport,
+            start,
+            intervalSeconds,
+            window: {
+              fromSeconds: fromSeconds ?? 0,
+              toSeconds: toSeconds ?? endSec,
+            },
+            points: 0,
+            t: [],
+            wbal: null,
+            parameters: { cp: null, wPrime: null, asOf: start },
+            note: "Critical Power or W' is not entered for this activity's date — enter them (log_metrics) to get the curve.",
+          };
+
+        const wbalJ = wbalStream(watts, params.cp, params.wPrime, time);
+        const origin = time[0];
+        const from = Math.min(Math.max(fromSeconds ?? 0, 0), endSec);
+        const to = Math.min(Math.max(toSeconds ?? endSec, from), endSec);
+        const span = Math.max(1, to - from);
+        const asked = Math.max(1, Math.round(intervalSeconds));
+        const interval =
+          span / asked > MAX_STREAM_POINTS
+            ? Math.ceil(span / MAX_STREAM_POINTS)
+            : asked;
+        const count = Math.max(1, Math.ceil(span / interval));
+        const t = Array.from({ length: count }, (_, k) =>
+          Math.round(from + k * interval),
+        );
+        const sum = new Float64Array(count);
+        const seen = new Uint32Array(count);
+        const n = Math.min(time.length, wbalJ.length);
+        for (let i = 0; i < n; i++) {
+          const value = wbalJ[i];
+          if (!Number.isFinite(value)) continue;
+          const sec = time[i] - origin;
+          if (sec < from || sec >= to) continue;
+          const k = Math.min(count - 1, Math.floor((sec - from) / interval));
+          sum[k] += value;
+          seen[k] += 1;
+        }
+        const wbal = Array.from(sum, (s, k) =>
+          seen[k] > 0 ? round(s / seen[k] / 1000, 2) : null,
+        );
+        return {
+          eventId,
+          sport: activity.sport,
+          start,
+          intervalSeconds: interval,
+          window: { fromSeconds: from, toSeconds: to },
+          points: count,
+          t,
+          wbal,
+          parameters: {
+            cp: round(params.cp, 0),
+            wPrime: round(params.wPrime / 1000, 1),
+            asOf: start,
+          },
         };
       }),
   );

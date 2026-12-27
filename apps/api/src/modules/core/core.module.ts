@@ -229,6 +229,7 @@ import { YearReviewService } from './services/year-review.service';
     ActivityFileParserService,
     // For the MCP server's tools
     StatisticsService,
+    WbalService,
     EventBulkService,
     EventBatchService,
     EventSeriesService,
