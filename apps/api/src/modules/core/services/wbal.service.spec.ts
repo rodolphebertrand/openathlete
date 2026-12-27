@@ -1,191 +1,115 @@
-import { MetricOrigin } from '@openathlete/database';
-import {
-  type BestRecordDto,
-  METRIC_TYPE,
-  RECORD_TYPE,
-} from '@openathlete/shared';
+import { METRIC_TYPE } from '@openathlete/shared';
 
-import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
-import { PrismaService } from 'src/modules/prisma/services/prisma.service';
-
-import { RecordService } from './record.service';
 import { WbalService } from './wbal.service';
 
-const athlete: AuthUser = {
-  userId: 2,
-  email: 'athlete@example.test',
-  athlete: { athleteId: 12 },
-  coachAthletes: [],
-};
+const ATHLETE = 42;
 
-const base = {
-  recordId: 1,
-  date: new Date(),
-  eventId: null,
-  activityName: null,
-};
-const power = (duration: number, watts: number): BestRecordDto => ({
-  ...base,
-  type: RECORD_TYPE.POWER,
-  distance: null,
-  duration,
-  value: watts,
-});
+const CP = METRIC_TYPE.CRITICAL_POWER_CYCLING;
+const WP = METRIC_TYPE.W_PRIME_CYCLING;
 
-// Bests combinés : courte durée (5 s → Pmax) + soutenue (300–1200 s →
-// CP/W' 2P). Les valeurs 300/600/1200 donnent CP≈267 W, W'≈22,5 kJ ; le 5 s
-// donne Pmax≈946 W.
-const mergedBests: BestRecordDto[] = [
-  power(5, 946.4),
-  power(15, 767.6),
-  power(300, 333.6),
-  power(600, 311.3),
-  power(1200, 285),
-];
-
-type MetricMap = Partial<Record<string, { value: number } | null>>;
-
-function setup(
-  metricByType: MetricMap,
-  records: BestRecordDto[] = mergedBests,
-) {
-  const findFirst = jest.fn(
-    async ({ where }: { where: { type: string } }) =>
-      metricByType[where.type] ?? null,
-  );
-  const upsert = jest.fn(
-    async (_: {
-      create: { type: string; origin: string; athleteId: number };
-    }) => ({}),
-  );
-  const prisma = { athleteMetric: { findFirst, upsert } };
-  const recordService = { getRecords: jest.fn(async () => records) };
-  const service = new WbalService(
-    recordService as unknown as RecordService,
-    prisma as unknown as PrismaService,
-  );
-  return { service, findFirst, upsert, recordService };
+interface MetricRow {
+  athleteId: number;
+  type: METRIC_TYPE;
+  date: Date;
+  value: number;
 }
 
-// Metric types handed to persistEstimates, in call order (CP, W', Pmax).
-const persistedTypes = (upsert: ReturnType<typeof setup>['upsert']): string[] =>
-  upsert.mock.calls.map(
-    (call) => (call[0] as { create: { type: string } }).create.type,
-  );
+const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
-describe('WbalService.getDeviceParameters', () => {
-  it('estime cp/wprime/pmax et lit ftp/lthr quand aucun override', async () => {
-    const { service } = setup({
-      [METRIC_TYPE.CRITICAL_POWER_CYCLING]: null,
-      [METRIC_TYPE.W_PRIME_CYCLING]: null,
-      [METRIC_TYPE.FTP_CYCLING]: { value: 252 },
-      [METRIC_TYPE.HR_THRESHOLD]: { value: 187 },
-    });
-    const p = await service.getDeviceParameters(athlete, 12);
-    expect(p.ftp).toBe(252);
-    expect(p.lthr).toBe(187);
-    expect(p.cp).toBeCloseTo(267, 0);
-    expect(p.wprime).toBeCloseTo(22500, -2);
-    expect(p.pmax).toBeCloseTo(946, 0);
-  });
+/**
+ * In-memory AthleteMetric table honouring the `date: { lte }` + latest-first
+ * semantics the service queries with (review point 3): a value entered after
+ * the event date must not be visible for that event.
+ */
+function fakePrisma(rows: MetricRow[]) {
+  return {
+    athleteMetric: {
+      findFirst: jest.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            athleteId: number;
+            type: METRIC_TYPE;
+            date: { lte: Date };
+          };
+        }) => {
+          const candidates = rows
+            .filter(
+              (row) =>
+                row.athleteId === where.athleteId &&
+                row.type === where.type &&
+                row.date.getTime() <= where.date.lte.getTime(),
+            )
+            .sort((a, b) => b.date.getTime() - a.date.getTime());
+          const latest = candidates[0];
+          return latest === undefined ? null : { value: latest.value };
+        },
+      ),
+    },
+  };
+}
 
-  it('laisse un override manuel de CP primer sur estimation', async () => {
-    const { service } = setup({
-      [METRIC_TYPE.CRITICAL_POWER_CYCLING]: { value: 260 },
-      [METRIC_TYPE.W_PRIME_CYCLING]: null,
-      [METRIC_TYPE.FTP_CYCLING]: { value: 252 },
-      [METRIC_TYPE.HR_THRESHOLD]: { value: 187 },
-    });
-    const p = await service.getDeviceParameters(athlete, 12);
-    expect(p.cp).toBe(260); // manuel, pas l'estimation ~267
-    expect(p.wprime).toBeCloseTo(22500, -2); // pas de W' manuel → estimation
-    expect(p.pmax).toBeCloseTo(946, 0);
-  });
+const service = (rows: MetricRow[]) =>
+  new WbalService(fakePrisma(rows) as never);
 
-  it('laisse un override manuel de PMAX primer sur estimation', async () => {
-    const { service } = setup({
-      [METRIC_TYPE.CRITICAL_POWER_CYCLING]: null,
-      [METRIC_TYPE.W_PRIME_CYCLING]: null,
-      [METRIC_TYPE.PMAX_CYCLING]: { value: 900 },
-      [METRIC_TYPE.FTP_CYCLING]: { value: 252 },
-      [METRIC_TYPE.HR_THRESHOLD]: { value: 187 },
-    });
-    const p = await service.getDeviceParameters(athlete, 12);
-    expect(p.pmax).toBe(900); // manuel, pas l'estimation ~946
-  });
-
-  it('renvoie des nulls quand rien n’est disponible', async () => {
-    const { service } = setup(
-      {
-        [METRIC_TYPE.CRITICAL_POWER_CYCLING]: null,
-        [METRIC_TYPE.W_PRIME_CYCLING]: null,
-        [METRIC_TYPE.FTP_CYCLING]: null,
-        [METRIC_TYPE.HR_THRESHOLD]: null,
-      },
-      [],
-    );
-    const p = await service.getDeviceParameters(athlete, 12);
-    expect(p).toEqual({
-      ftp: null,
-      cp: null,
-      wprime: null,
-      pmax: null,
-      lthr: null,
-    });
-  });
-});
-
-describe('WbalService.persistEstimates (via getDeviceParameters)', () => {
-  it("persiste les estimations CP/W'/Pmax en origin ESTIMATED quand aucune métrique", async () => {
-    const { service, upsert } = setup({
-      [METRIC_TYPE.CRITICAL_POWER_CYCLING]: null,
-      [METRIC_TYPE.W_PRIME_CYCLING]: null,
-      [METRIC_TYPE.FTP_CYCLING]: { value: 252 },
-      [METRIC_TYPE.HR_THRESHOLD]: { value: 187 },
-    });
-    await service.getDeviceParameters(athlete, 12);
-    // CP, W' et Pmax tous estimés → 3 upserts, tous marqués ESTIMATED.
-    expect(persistedTypes(upsert)).toEqual([
-      METRIC_TYPE.CRITICAL_POWER_CYCLING,
-      METRIC_TYPE.W_PRIME_CYCLING,
-      METRIC_TYPE.PMAX_CYCLING,
+describe('WbalService.getParameters', () => {
+  it('returns both entered values when both are present', async () => {
+    const svc = service([
+      { athleteId: ATHLETE, type: CP, date: day('2026-12-21'), value: 267.43 },
+      // W' is stored in kJ (review non-blocking 2); the service converts to J.
+      { athleteId: ATHLETE, type: WP, date: day('2026-12-21'), value: 22.5 },
     ]);
-    for (const call of upsert.mock.calls) {
-      const { create } = call[0] as {
-        create: { origin: string; athleteId: number };
-      };
-      expect(create.origin).toBe(MetricOrigin.ESTIMATED);
-      expect(create.athleteId).toBe(12);
-    }
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-12-24')),
+    ).resolves.toEqual({ cp: 267.43, wPrime: 22500 });
   });
 
-  it('ne persiste pas ce qui a déjà une métrique (override manuel intact)', async () => {
-    const { service, upsert } = setup({
-      [METRIC_TYPE.CRITICAL_POWER_CYCLING]: { value: 260 }, // manuel → jamais écrasé
-      [METRIC_TYPE.W_PRIME_CYCLING]: null, // estimé → persisté
-      [METRIC_TYPE.FTP_CYCLING]: { value: 252 },
-      [METRIC_TYPE.HR_THRESHOLD]: { value: 187 },
-    });
-    await service.getDeviceParameters(athlete, 12);
-    // CP a une métrique → seuls W' et Pmax (estimés) sont persistés.
-    expect(persistedTypes(upsert)).toEqual([
-      METRIC_TYPE.W_PRIME_CYCLING,
-      METRIC_TYPE.PMAX_CYCLING,
+  it('returns null when one value is missing (no channel, no loose fit)', async () => {
+    const svc = service([
+      { athleteId: ATHLETE, type: CP, date: day('2026-12-21'), value: 267.43 },
+      // W' never entered — review point 2: no auto-estimation fallback.
     ]);
-    expect(upsert).toHaveBeenCalledTimes(2);
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-12-24')),
+    ).resolves.toBeNull();
   });
 
-  it("ne persiste rien quand aucune estimation n'est possible (pas de records)", async () => {
-    const { service, upsert } = setup(
-      {
-        [METRIC_TYPE.CRITICAL_POWER_CYCLING]: null,
-        [METRIC_TYPE.W_PRIME_CYCLING]: null,
-        [METRIC_TYPE.FTP_CYCLING]: null,
-        [METRIC_TYPE.HR_THRESHOLD]: null,
-      },
-      [],
-    );
-    await service.getDeviceParameters(athlete, 12);
-    expect(upsert).not.toHaveBeenCalled();
+  it('treats a non-positive value as missing', async () => {
+    const svc = service([
+      { athleteId: ATHLETE, type: CP, date: day('2026-12-21'), value: 0 },
+      { athleteId: ATHLETE, type: WP, date: day('2026-12-21'), value: 22.5 },
+    ]);
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-12-24')),
+    ).resolves.toBeNull();
+  });
+
+  it('uses the values as of the event date, not the newest ever entered', async () => {
+    const svc = service([
+      { athleteId: ATHLETE, type: CP, date: day('2026-01-01'), value: 250 },
+      { athleteId: ATHLETE, type: CP, date: day('2026-12-21'), value: 267.43 },
+      { athleteId: ATHLETE, type: WP, date: day('2026-01-01'), value: 20 },
+      { athleteId: ATHLETE, type: WP, date: day('2026-12-21'), value: 22.5 },
+    ]);
+    // A ride last June ran on the parameters in effect then (review point 3),
+    // so a CP entered in December does not redraw it, and a ride after the
+    // update uses the new values. Stored in kJ, returned in joules.
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-06-01')),
+    ).resolves.toEqual({ cp: 250, wPrime: 20000 });
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-12-24')),
+    ).resolves.toEqual({ cp: 267.43, wPrime: 22500 });
+  });
+
+  it('returns null for a ride before any value was entered', async () => {
+    const svc = service([
+      { athleteId: ATHLETE, type: CP, date: day('2026-12-21'), value: 267.43 },
+      { athleteId: ATHLETE, type: WP, date: day('2026-12-21'), value: 22.5 },
+    ]);
+    await expect(
+      svc.getParameters(ATHLETE, day('2026-06-01')),
+    ).resolves.toBeNull();
   });
 });

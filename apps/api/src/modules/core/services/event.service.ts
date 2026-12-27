@@ -41,6 +41,7 @@ import {
   mapWorkoutDtoToPrisma,
   readRecordingMetadata,
   startOfDay,
+  supportsCyclingAnalysis,
   updateWorkoutSchema,
   wbalStream,
 } from '@openathlete/shared';
@@ -1625,25 +1626,28 @@ export class EventService {
       ? keys
       : (Object.keys(stream) as (keyof ActivityStream)[]);
 
-    // W'bal on the fly: derived from `watts` + the athlete's estimated CP/W',
-    // never stored (D5). Cycling only, with a power stream and enough sustained
-    // efforts. A failure here must never break the stream response.
+    // W'bal on the fly: derived from `watts` + the athlete's entered CP/W' as of
+    // the event date (never stored, D5). Eligible on the pedal-powered cycling
+    // sports (gravel and mountain bike included, review non-blocking 3). A
+    // failure here must never break the stream response.
     const watts = stream.watts;
     const time = stream.time;
     const athleteId = event.athleteId;
     const sport = event.activity?.sport as unknown as SPORT_TYPE | undefined;
-    const isCycling =
-      sport === SPORT_TYPE.CYCLING || sport === SPORT_TYPE.VIRTUAL_RIDE;
     let wbal: number[] | null = null;
     if (
       selectedStreams.includes('wbal') &&
-      isCycling &&
+      sport !== undefined &&
+      supportsCyclingAnalysis(sport, 'wbal') &&
       watts &&
       time &&
       athleteId !== null
     ) {
       try {
-        const params = await this.wbalService.getParameters(user, athleteId);
+        const params = await this.wbalService.getParameters(
+          athleteId,
+          event.startDate,
+        );
         if (params) {
           wbal = wbalStream(watts, params.cp, params.wPrime, time);
         }

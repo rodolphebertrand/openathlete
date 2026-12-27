@@ -64,7 +64,7 @@ export enum METRIC_TYPE {
   PACE_THRESHOLD = 'PACE_THRESHOLD',
   CRITICAL_POWER_RUNNING = 'CRITICAL_POWER_RUNNING',
   CRITICAL_POWER_CYCLING = 'CRITICAL_POWER_CYCLING',
-  // W' reserve for W'bal (joules), manual counterpart of CRITICAL_POWER_CYCLING
+  // W' reserve for W'bal (kJ), manual counterpart of CRITICAL_POWER_CYCLING
   W_PRIME_CYCLING = 'W_PRIME_CYCLING',
   // Best short-duration power (watts) — persisted/overridable like CP/W'
   PMAX_CYCLING = 'PMAX_CYCLING',

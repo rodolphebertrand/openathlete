@@ -24,6 +24,7 @@ import {
   DELETED_USER_ID,
   accountFixtureSql,
 } from 'src/modules/auth/services/account-deletion.fixture';
+import { compressActivityStream } from 'src/modules/core/helpers/activity-stream';
 import { toZonedDateKey } from 'src/modules/core/helpers/training-load';
 import { CoachNoteService } from 'src/modules/core/services/coach-note.service';
 import { CoachService } from 'src/modules/core/services/coach.service';
@@ -41,6 +42,7 @@ import { StatisticsService } from 'src/modules/core/services/statistics.service'
 import { TrainingLoadService } from 'src/modules/core/services/training-load.service';
 import { TrainingPlanLibraryService } from 'src/modules/core/services/training-plan-library.service';
 import { TrainingZoneService } from 'src/modules/core/services/training-zone.service';
+import { WbalService } from 'src/modules/core/services/wbal.service';
 import { EventCommentService } from 'src/modules/messages/services/event-comment.service';
 import { MessageThreadService } from 'src/modules/messages/services/message-thread.service';
 import { MessageService } from 'src/modules/messages/services/message.service';
@@ -136,6 +138,7 @@ describe('MCP tools (PostgreSQL)', () => {
       new EventBatchService(prisma, abilities, events, bulk),
       new EventSeriesService(prisma, abilities, events, bulk),
       new CycleService(prisma, abilities),
+      new EquipmentService(prisma),
       new MetricService(prisma, abilities),
       new TrainingLoadService(prisma, abilities),
       new TrainingZoneService(prisma, abilities),
@@ -161,11 +164,11 @@ describe('MCP tools (PostgreSQL)', () => {
       new EventCommentService(prisma, abilities, messages),
       threads,
       messages,
-      new EquipmentService(prisma),
       new ConfigService({
         JWT_SECRET_KEY: 'in...32ch',
       }) as unknown as ConfigService<ApiEnvSchemaType, true>,
       new TrainingPlanLibraryService(prisma, abilities, events),
+      new WbalService(prisma),
     );
   });
 
@@ -431,6 +434,80 @@ describe('MCP tools (PostgreSQL)', () => {
     expect(
       await prisma.event.findUnique({ where: { eventId: event.eventId } }),
     ).not.toBeNull();
+  });
+
+  describe("W'bal curve", () => {
+    async function rideWithPower(
+      externalId: string,
+      stream: { time: number[]; watts: number[] },
+    ) {
+      const event = await prisma.event.create({
+        data: activityData(externalId, externalId),
+      });
+      const eventActivity = await prisma.eventActivity.findFirstOrThrow({
+        where: { eventId: event.eventId },
+      });
+      await prisma.eventActivity.update({
+        where: { eventActivityId: eventActivity.eventActivityId },
+        data: { stream: compressActivityStream(stream) as object },
+      });
+      return event.eventId;
+    }
+
+    it("computes the curve from date-aware CP/W' and returns kJ", async () => {
+      const { call } = await connect(athlete);
+      await prisma.athleteMetric.create({
+        data: {
+          athleteId: DELETED_ATHLETE_ID,
+          type: 'CRITICAL_POWER_CYCLING',
+          date: new Date('2026-11-01'),
+          value: 250,
+        },
+      });
+      await prisma.athleteMetric.create({
+        data: {
+          athleteId: DELETED_ATHLETE_ID,
+          type: 'W_PRIME_CYCLING',
+          date: new Date('2026-11-01'),
+          value: 20,
+        },
+      });
+      // 100 samples at 1 Hz: 50 s below CP (W' stays full), then 50 s above
+      const time = Array.from({ length: 100 }, (_, i) => i);
+      const watts = time.map((_, i) => (i < 50 ? 100 : 300));
+      const eventId = await rideWithPower('wbal-curve', { time, watts });
+      const result = data<{
+        sport: string;
+        wbal: (number | null)[] | null;
+        parameters: { cp: number | null; wPrime: number | null };
+      }>(await call('get_wbal_curve', { eventId, intervalSeconds: 10 }));
+
+      expect(result.sport).toBe('CYCLING');
+      expect(result.parameters).toMatchObject({ cp: 250, wPrime: 20 });
+      expect(result.wbal).not.toBeNull();
+      const series = result.wbal as number[];
+      expect(series).toHaveLength(10);
+      // First 50 s are below CP (100 W < 250 W): W' stays full -> exactly 20 kJ
+      expect(series[0]).toBe(20);
+      for (const value of series) {
+        expect(value).toBeGreaterThan(0);
+        expect(value).toBeLessThanOrEqual(20.1);
+      }
+      // The curve must actually move: 300 W above CP drains W'
+      expect(new Set(series).size).toBeGreaterThan(1);
+    });
+
+    it("returns a null curve with guidance when CP or W' is missing", async () => {
+      const { call } = await connect(athlete);
+      const time = Array.from({ length: 10 }, (_, i) => i);
+      const watts = time.map(() => 200);
+      const eventId = await rideWithPower('wbal-no-params', { time, watts });
+      const result = data<{ wbal: unknown; note?: string }>(
+        await call('get_wbal_curve', { eventId }),
+      );
+      expect(result.wbal).toBeNull();
+      expect(result.note).toContain('not entered');
+    });
   });
 
   describe('gear', () => {
