@@ -39,6 +39,7 @@ import { EquipmentProcessor } from 'src/modules/core/services/pipeline/processor
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
 import { TrainingLoadService } from 'src/modules/core/services/training-load.service';
+import { TrainingPlanLibraryService } from 'src/modules/core/services/training-plan-library.service';
 import { TrainingZoneService } from 'src/modules/core/services/training-zone.service';
 import { EventCommentService } from 'src/modules/messages/services/event-comment.service';
 import { MessageThreadService } from 'src/modules/messages/services/message-thread.service';
@@ -164,6 +165,7 @@ describe('MCP tools (PostgreSQL)', () => {
       new ConfigService({
         JWT_SECRET_KEY: 'in...32ch',
       }) as unknown as ConfigService<ApiEnvSchemaType, true>,
+      new TrainingPlanLibraryService(prisma, abilities, events),
     );
   });
 
@@ -265,6 +267,9 @@ describe('MCP tools (PostgreSQL)', () => {
           'apply_zone_model',
           'save_coach_note',
           'send_message',
+          'apply_plan',
+          'shift_plan',
+          'remove_plan',
         ].includes(tool.name),
       );
       // ChatGPT's app review requires every tool to say whether it destroys data

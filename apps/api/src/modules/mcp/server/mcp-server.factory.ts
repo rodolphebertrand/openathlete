@@ -19,6 +19,7 @@ import { MetricService } from 'src/modules/core/services/metric.service';
 import { RecordService } from 'src/modules/core/services/record.service';
 import { StatisticsService } from 'src/modules/core/services/statistics.service';
 import { TrainingLoadService } from 'src/modules/core/services/training-load.service';
+import { TrainingPlanLibraryService } from 'src/modules/core/services/training-plan-library.service';
 import { TrainingZoneService } from 'src/modules/core/services/training-zone.service';
 import { EventCommentService } from 'src/modules/messages/services/event-comment.service';
 import { MessageThreadService } from 'src/modules/messages/services/message-thread.service';
@@ -42,6 +43,10 @@ import { registerEquipmentTools } from './tools/equipment.tools';
 import { registerExerciseTools } from './tools/exercise.tools';
 import { registerInjuryWriteTools } from './tools/injury-write.tools';
 import { registerLoadTools } from './tools/load.tools';
+import {
+  registerPlanReadTools,
+  registerPlanWriteTools,
+} from './tools/plan.tools';
 import { registerQuestionnaireTools } from './tools/questionnaire.tools';
 
 /**
@@ -74,6 +79,7 @@ export class McpServerFactory {
     threads: MessageThreadService,
     messages: MessageService,
     config: ConfigService<ApiEnvSchemaType, true>,
+    plans: TrainingPlanLibraryService,
   ) {
     this.deps = {
       prisma,
@@ -96,6 +102,7 @@ export class McpServerFactory {
       threads,
       messages,
       config,
+      plans,
     };
   }
 
@@ -125,6 +132,8 @@ export class McpServerFactory {
       // is in OpenAI's review, for the reason given for the write tools below
       if (!ctx.healthFree) registerEquipmentTools(server, ctx, this.deps);
       registerCoachTools(server, ctx, this.deps);
+      // Not in the ChatGPT profile, whose tools stay as reviewed by OpenAI
+      if (!ctx.healthFree) registerPlanReadTools(server, ctx, this.deps);
     }
     if (ctx.can('write')) {
       // Changing or deleting recorded activities stays out of the health-free
@@ -140,6 +149,7 @@ export class McpServerFactory {
       // la branche .157 garde equipment.tools du fork (chain/cassette/distanceOffset,
       // multi-assign). À rebrancher si on veut l'outil write amont (voir convergence).
       registerCoachWriteTools(server, ctx, this.deps);
+      if (!ctx.healthFree) registerPlanWriteTools(server, ctx, this.deps);
     }
     registerPrompts(server, ctx.can('write'), ctx.healthFree);
     return server;
