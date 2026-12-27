@@ -45,6 +45,9 @@ function setup(
     },
   };
   const findUniqueOrThrow = jest.fn().mockResolvedValue({ stream });
+  const getParameters = jest
+    .fn()
+    .mockResolvedValue({ cp: 250, wPrime: 20_000 });
   const deps = {
     prisma: {
       event: {
@@ -57,6 +60,7 @@ function setup(
       eventActivity: { findUniqueOrThrow },
     },
     abilities: { getFor: jest.fn().mockResolvedValue({}) },
+    wbal: { getParameters },
   };
   const ctx = {
     user: { userId: 1 },
@@ -69,7 +73,7 @@ function setup(
     }),
   };
   registerCalendarReadTools(server as never, ctx as never, deps as never);
-  return { tools, configs, findUniqueOrThrow };
+  return { tools, configs, findUniqueOrThrow, getParameters };
 }
 
 const run = {
@@ -211,5 +215,126 @@ describe('get_activity_streams', () => {
       });
       expect(result.isError).toBe(true);
     });
+  });
+});
+
+const powerTime = Array.from({ length: 121 }, (_, i) => i);
+const POWER_STREAM = compressActivityStream({
+  time: powerTime,
+  watts: powerTime.map((s) => (s < 60 ? 100 : 300)),
+});
+
+describe('get_wbal_curve', () => {
+  const cycling = { ...run, sport: 'CYCLING' };
+
+  it("averages the W'bal curve in kJ and reads CP/W' as of the activity date", async () => {
+    const { tools, getParameters } = setup(cycling, POWER_STREAM);
+
+    const result = await tools.get_wbal_curve({
+      eventId: 7,
+      intervalSeconds: 30,
+    });
+
+    expect(result.isError).toBeFalsy();
+    // Date-aware wiring: parameters for the owning athlete, as of the start
+    expect(getParameters).toHaveBeenCalledWith(
+      42,
+      new Date('2026-11-29T10:54:00Z'),
+    );
+    expect(result.structuredContent).toMatchObject({
+      sport: 'CYCLING',
+      start: '2026-11-29T11:54+01:00',
+      intervalSeconds: 30,
+      points: 4,
+      t: [0, 30, 60, 90],
+      parameters: { cp: 250, wPrime: 20, asOf: '2026-11-29T11:54+01:00' },
+    });
+    const wbal = result.structuredContent?.wbal as number[];
+    expect(wbal).toHaveLength(4);
+    // First 60 s are below CP (100 W < 250 W): W' stays full -> exactly 20 kJ
+    expect(wbal[0]).toBe(20);
+    expect(wbal[1]).toBe(20);
+    // It drains once above CP
+    expect(wbal[3]).toBeLessThan(20);
+    for (const value of wbal) expect(value).toBeGreaterThan(0);
+  });
+
+  it("returns a null curve with guidance when CP or W' is not entered", async () => {
+    const { tools, getParameters } = setup(cycling, POWER_STREAM);
+    getParameters.mockResolvedValue(null);
+
+    const result = await tools.get_wbal_curve({
+      eventId: 7,
+      intervalSeconds: 30,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      wbal: null,
+      points: 0,
+      t: [],
+      parameters: { cp: null, wPrime: null },
+    });
+    const note = result.structuredContent?.note ?? '';
+    expect(note).toContain('not entered');
+  });
+
+  it("returns the null branch when CP or W' is non-finite (Infinity)", async () => {
+    // PostgreSQL accepts Infinity in a double precision column and the metric
+    // service's `value > 0` filter lets it through, so wbalStream would throw
+    // on a non-finite input. The Number.isFinite guard must route it here.
+    const { tools, getParameters } = setup(cycling, POWER_STREAM);
+    getParameters.mockResolvedValue({ cp: 250, wPrime: Infinity });
+
+    const result = await tools.get_wbal_curve({
+      eventId: 7,
+      intervalSeconds: 30,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      wbal: null,
+      points: 0,
+      t: [],
+      parameters: { cp: null, wPrime: null },
+    });
+    const note = result.structuredContent?.note ?? '';
+    expect(note).toContain('not entered');
+  });
+
+  it('refuses non-cycling sports, missing power, and bad windows', async () => {
+    // Non-cycling sport
+    const trail = await setup(run, POWER_STREAM).tools.get_wbal_curve({
+      eventId: 7,
+    });
+    expect(trail.isError).toBe(true);
+
+    // No stream at all
+    const noStream = await setup(cycling, null as never).tools.get_wbal_curve({
+      eventId: 7,
+    });
+    expect(noStream.isError).toBe(true);
+
+    // Stream without a power channel
+    const noWatts = await setup(
+      cycling,
+      compressActivityStream({ time: powerTime }),
+    ).tools.get_wbal_curve({ eventId: 7 });
+    expect(noWatts.isError).toBe(true);
+
+    // Window that ends before it starts
+    const backwards = await setup(cycling, POWER_STREAM).tools.get_wbal_curve({
+      eventId: 7,
+      fromSeconds: 90,
+      toSeconds: 30,
+    });
+    expect(backwards.isError).toBe(true);
+
+    // Window starting after the activity ends
+    const pastEnd = await setup(cycling, POWER_STREAM).tools.get_wbal_curve({
+      eventId: 7,
+      fromSeconds: 100_000,
+    });
+    expect(pastEnd.isError).toBe(true);
   });
 });
