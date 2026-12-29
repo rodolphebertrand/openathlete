@@ -54,4 +54,26 @@ describe('DeviceAuthGuard', () => {
       guard.canActivate(context('Bearer oa_pat_bad').ctx),
     ).rejects.toThrow(UnauthorizedException);
   });
+
+  it('accepte un OAuth access token oa_at_ avec le scope read', async () => {
+    const user = { userId: 1, athlete: { athleteId: 12 } };
+    const { guard } = setup({ user, scopes: ['read'] });
+    const { request, ctx } = context('Bearer oa_at_secret456');
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(request.user).toEqual(user);
+  });
+
+  it('rejette un OAuth access token sans le scope read', async () => {
+    const { guard } = setup({ user: { userId: 1 }, scopes: ['write'] });
+    await expect(
+      guard.canActivate(context('Bearer oa_at_x').ctx),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('rejette un refresh token oa_rt_ (seuls pat et access passent)', async () => {
+    const { guard } = setup({ user: { userId: 1 }, scopes: ['read'] });
+    await expect(
+      guard.canActivate(context('Bearer oa_rt_x').ctx),
+    ).rejects.toThrow(UnauthorizedException);
+  });
 });

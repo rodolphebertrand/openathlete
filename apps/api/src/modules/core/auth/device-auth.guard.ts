@@ -12,10 +12,13 @@ import { TOKEN_PREFIX } from '../../mcp/auth/tokens';
 
 /**
  * Protects the device API (Edge apps such as AdaptiveRide / Intervals Workout)
- * with a personal access token: the `Bearer oa_pat_…` issued by OA's OAuth
- * connections for the MCP resource, carrying the `read` scope. There is no web
- * session here — a device only ever presents a PAT, so any other credential is
- * refused (unlike the activity-import API, which also accepts a session).
+ * with either credential OA issues for the MCP resource, both carrying the
+ * `read` scope: a personal access token (`Bearer oa_pat_…`, long-lived,
+ * user-created) or an OAuth access token (`Bearer oa_at_…`, issued by the OAuth
+ * authorization flow — e.g. a Garmin Edge app via makeOAuthRequest — short-lived,
+ * refreshed by the app). McpAuthService.authenticate routes each prefix. There
+ * is no web session here, so any other credential is refused (unlike the
+ * activity-import API, which also accepts a session).
  */
 @Injectable()
 export class DeviceAuthGuard implements CanActivate {
@@ -27,10 +30,13 @@ export class DeviceAuthGuard implements CanActivate {
     const response = http.getResponse<Response>();
     const header = request.headers.authorization;
 
-    if (!header?.startsWith(`Bearer ${TOKEN_PREFIX.personal}`)) {
+    if (
+      !header?.startsWith(`Bearer ${TOKEN_PREFIX.personal}`) &&
+      !header?.startsWith(`Bearer ${TOKEN_PREFIX.access}`)
+    ) {
       response.setHeader('WWW-Authenticate', 'Bearer scope="read"');
       throw new UnauthorizedException(
-        'A personal access token (Bearer oa_pat_…) with the read scope is required',
+        'A personal access token (Bearer oa_pat_…) or an OAuth access token (Bearer oa_at_…) with the read scope is required',
       );
     }
 
