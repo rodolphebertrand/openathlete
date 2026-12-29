@@ -13,11 +13,9 @@ import { useEventCommentCountsQuery } from '@/api/event-comments';
 import { useUseEventTemplateMutation } from '@/api/event-template';
 import { eventKeys } from '@/api/event/event.keys';
 import { useGetLatestMetricsQuery } from '@/api/metric/metric.hooks';
-import {
-  useDailyFormQuery,
-  useWeeklyLoadSummaryQuery,
-} from '@/api/training-load';
+import { useCalendarLoadSummaryQuery } from '@/api/training-load';
 import { trainingLoadKeys } from '@/api/training-load/training-load.keys';
+import { useAthleteWeatherQuery } from '@/api/weather';
 import {
   CalendarView,
   useCalendarData,
@@ -100,6 +98,7 @@ import { EventClipboardProvider } from './contexts/event-clipboard-context';
 import { EventContextMenuProvider } from './contexts/event-context-menu-context';
 import { useSharedDnd } from './contexts/shared-dnd-context';
 import { CycleDetailsDialog } from './cycle-details.dialog';
+import { useCalendarCommentRefresh } from './hooks/use-calendar-comment-refresh';
 import { useCalendarDisplay } from './hooks/use-calendar-display';
 import { CalendarContextType } from './types/calendar-context';
 import { COLORED_BY } from './types/filter';
@@ -188,6 +187,10 @@ export function Calendar({
     return { start, end };
   }, [weekRangeStart, weekRangeEnd]);
 
+  // Today and the six days after it, at the athlete's place: the one week the
+  // calendar solves for, whichever view is open
+  const { byDate: weatherByDate } = useAthleteWeatherQuery(athleteId);
+
   // Files import into the signed-in athlete's own activities only
   const { data: myAthlete } = useGetMyAthleteQuery();
   const ownCalendar = !athleteId || athleteId === myAthlete?.athleteId;
@@ -214,23 +217,26 @@ export function Calendar({
     (type) => latestMetrics?.[type],
   );
   const acRatioShown = useAcRatioShown(athleteId);
-  const { data: dailyFormList } = useDailyFormQuery({
-    startDate: loadRange.start,
-    endDate: loadRange.end,
-    athleteId,
-    wellness: display.wellness && recordsWellness,
-    // The wellness row and the weekly load charts read it; the phone's
-    // list of months shows neither
-    // Once the metrics say whether to ask for wellness: one request, not two
-    enabled:
-      (display.wellness || display.summary.load || acRatioShown) &&
-      (!isMobile || view === 'week') &&
-      !latestMetricsPending,
-  });
+  const commentRefetchInterval = useCalendarCommentRefresh(!isMobile);
+  const needsDailyForm =
+    (display.wellness || display.summary.load || acRatioShown) &&
+    (!isMobile || view === 'week');
+  const { data: calendarLoad, isPending: weeklyLoadSummaryLoading } =
+    useCalendarLoadSummaryQuery({
+      startDate: loadRange.start,
+      endDate: loadRange.end,
+      athleteId,
+      wellness: needsDailyForm && display.wellness && recordsWellness,
+      daily: needsDailyForm,
+      enabled: !needsDailyForm || !latestMetricsPending,
+    });
+  const dailyFormList = calendarLoad?.daily;
+  const weeklyLoadSummary = calendarLoad?.weekly;
   const { data: commentCountList } = useEventCommentCountsQuery({
     startDate: loadRange.start,
     endDate: loadRange.end,
     athleteId,
+    refetchInterval: commentRefetchInterval,
   });
   const commentCounts = useMemo(
     () =>
@@ -251,14 +257,6 @@ export function Calendar({
   );
 
   const queryClient = useQueryClient();
-  const { data: weeklyLoadSummary, isPending: weeklyLoadSummaryLoading } =
-    useWeeklyLoadSummaryQuery(
-      loadRange.start,
-      loadRange.end,
-      athleteId,
-      Boolean(loadRange.start && loadRange.end),
-    );
-
   // Track events with ongoing load estimations
   const [estimatingEvents, setEstimatingEvents] = useState<Set<number>>(
     new Set(),
@@ -641,6 +639,7 @@ export function Calendar({
       updateDisplay,
       dailyForm,
       acRatioShown,
+      weatherByDate,
       importFiles,
       commentCounts,
     }),
@@ -666,6 +665,7 @@ export function Calendar({
       updateDisplay,
       dailyForm,
       acRatioShown,
+      weatherByDate,
       importFiles,
       commentCounts,
     ],

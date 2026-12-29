@@ -8,8 +8,8 @@ export type PersonalHealthDataset =
   | 'hrv'
   | 'bodyBattery'
   | 'daily'
-  | 'weight'
   | 'maxmet'
+  | 'weight'
   | 'fitnessAge';
 export interface PersonalHealthMetric {
   type: MetricType;
@@ -170,6 +170,18 @@ const weight = z.array(
     date: z.number().nullable().optional(),
   }),
 );
+
+// The fitnessage endpoint returns the fitness age for a single calendar day
+// (the date is in the path). Only fitnessAge is mapped: chronologicalAge is a
+// static demographic attribute, previousFitnessAge is the prior value, and the
+// components are Garmin's internal inputs (rhr/bmi already come from the
+// heartRate and weight datasets). Garmin reports years as a float; the
+// official Garmin connector stores an integer, so round to whole years to keep
+// both sources in agreement.
+const fitnessage = z.object({
+  fitnessAge: number,
+  lastUpdated: z.string().nullable().optional(),
+});
 
 /** A night belongs to the Garmin calendar day on which it ends, not a UTC timestamp. */
 export function mapPersonalHealth(
@@ -388,6 +400,21 @@ export function mapPersonalHealth(
     if (!sameDay(updatedDay)) return { metrics, invalid: false };
     if (dto.fitnessAge != null && dto.fitnessAge > 0)
       push(MetricType.FITNESS_AGE, Math.round(dto.fitnessAge * 10) / 10);
+  }
+  if (dataset === 'fitnessAge') {
+    const parsed = fitnessage.safeParse(payload);
+    if (!parsed.success) return invalid();
+    const dto = parsed.data;
+    // The endpoint is date-specific. Garmin recomputes the fitness age daily,
+    // so `lastUpdated` is the day the value was computed — not the day the
+    // athlete's profile changed. Garmin stamps its timestamps in GMT/UTC, so
+    // the date portion taken here is the GMT day; in practice it matches the
+    // requested day, and a rare mismatch (clock/timezone boundary) is treated
+    // as no data for that day rather than a hard failure.
+    const updatedDay = dto.lastUpdated ? dto.lastUpdated.slice(0, 10) : null;
+    if (!sameDay(updatedDay)) return { metrics, invalid: false };
+    if (dto.fitnessAge != null && dto.fitnessAge > 0)
+      push(MetricType.FITNESS_AGE, Math.round(dto.fitnessAge));
   }
   return { metrics, invalid: false };
 }

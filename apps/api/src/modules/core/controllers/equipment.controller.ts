@@ -201,6 +201,13 @@ export class EquipmentController {
           example: 15000000,
           minimum: 0,
         },
+        distanceOffset: {
+          type: 'number',
+          description:
+            'Baseline distance in meters added to the activity-computed total (career distance ridden before OA tracking). Optional.',
+          example: 15000000,
+          minimum: 0,
+        },
       },
     },
   })

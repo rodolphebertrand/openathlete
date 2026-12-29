@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { primaryEquipmentId } from 'src/modules/core/helpers/equipment-assignment';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 
-import { setActivityEquipment } from '../../../helpers/equipment-assignment';
 import { ActivityPipelineContext, ActivityProcessor } from '../types';
 
 /**
@@ -33,26 +33,36 @@ export class EquipmentProcessor implements ActivityProcessor {
       where: {
         athleteId: activity.event.athleteId,
         isDefault: true,
+        retiredAt: null,
         sports: { has: activity.sport },
       },
       orderBy: { createdAt: 'asc' },
-      select: { equipmentId: true },
+      select: { equipmentId: true, type: true },
     });
     if (defaults.length === 0) return;
 
-    // Only if still without equipment: the athlete may have chosen some meanwhile
-    const existing = await this.prisma.eventActivityEquipment.findFirst({
-      where: { eventActivityId: ctx.eventActivityId },
-      select: { eventActivityEquipmentId: true },
+    // Only while the activity is still without equipment — the condition
+    // lives in the write itself (atomic gate on equipmentId IS NULL), not in
+    // a separate read, so a choice made meanwhile is never overwritten
+    // (#266 review point 7)
+    const gated = await this.prisma.eventActivity.updateMany({
+      where: {
+        eventActivityId: ctx.eventActivityId,
+        equipmentId: null,
+        // Parts alone leave equipmentId empty
+        equipmentAssignments: { none: {} },
+      },
+      data: { equipmentId: primaryEquipmentId(defaults) },
     });
-    if (existing) return;
+    if (gated.count === 0) return; // the athlete chose meanwhile
 
-    await setActivityEquipment(
-      this.prisma,
-      activity.event.athleteId,
-      ctx.eventActivityId,
-      defaults.map((d) => d.equipmentId),
-    );
+    await this.prisma.eventActivityEquipment.createMany({
+      data: defaults.map((d) => ({
+        eventActivityId: ctx.eventActivityId,
+        equipmentId: d.equipmentId,
+      })),
+      skipDuplicates: true,
+    });
     this.logger.debug(
       `Equipment [${defaults.map((d) => d.equipmentId).join(', ')}] attached to activity ${ctx.eventActivityId}`,
     );

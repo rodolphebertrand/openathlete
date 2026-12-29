@@ -80,8 +80,8 @@ export const activityEventSchema = baseEventSchema.extend({
   /** One equipment (legacy slot); kept in sync with the primary of equipmentIds */
   equipmentId: z.number().int().positive().optional().nullable(),
   /** Every equipment carried by the activity (bike, chain, cassette...);
-   *  wins over equipmentId when present */
-  equipmentIds: z.array(z.number().int().positive()).optional(),
+   *  wins over equipmentId when present — at most 20 pieces */
+  equipmentIds: z.array(z.number().int().positive()).max(20).optional(),
   isRace: z.boolean().optional(),
 });
 

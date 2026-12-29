@@ -13,6 +13,7 @@ import { SessionValidationSettingsCard } from '@/components/session-validation-s
 import { AccentThemeSettings } from '@/components/supporter-perks/accent-theme';
 import { Button } from '@/components/ui/button';
 import { SelectItem } from '@/components/ui/select';
+import { WeatherSettingsCard } from '@/components/weather-settings-card';
 import { useAuthContext } from '@/contexts/auth';
 import { m } from '@/paraglide/messages';
 import { getApiBaseUrl, isCapacitor } from '@/utils/capacitor';
@@ -28,6 +29,7 @@ import { z } from 'zod';
 
 import {
   BillingProvider,
+  SubscriptionPlan,
   SubscriptionStatus,
   updateAccountDtoSchema,
 } from '@openathlete/shared';
@@ -67,7 +69,12 @@ export function ProfileTab() {
       ? m.delete_account_app_store_warning()
       : storeRenews === BillingProvider.GOOGLE
         ? m.delete_account_play_store_warning()
-        : null;
+        : // A Coach plan may have replaced a store's subscription
+          subscription?.provider === BillingProvider.STRIPE &&
+            (subscription.plan === SubscriptionPlan.COACH ||
+              subscription.plan === SubscriptionPlan.COACH_PRO)
+          ? m.delete_account_other_store_warning()
+          : null;
   const deleteAccountMutation = useDeleteAccountMutation({
     onSuccess: async () => {
       toast.success(m.account_deleted_successfully());
@@ -164,6 +171,9 @@ export function ProfileTab() {
       </FormProvider>
       {(isAthletePending || athlete?.athleteId) && (
         <SessionValidationSettingsCard athleteId={athlete?.athleteId} />
+      )}
+      {athlete?.athleteId && (
+        <WeatherSettingsCard athleteId={athlete.athleteId} />
       )}
       <AccentThemeSettings />
       <TrainingProfileSection />

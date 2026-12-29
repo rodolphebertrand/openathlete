@@ -1,13 +1,11 @@
 // ============================================================================
 // Equipment Models
 // ============================================================================
-// Equipment tracking for athletes (shoes, bikes, chains, cassettes...) with
-// distance tracking. Activities can carry several equipment at once through
-// EventActivityEquipment.
+// Equipment tracking for athletes (shoes, bikes, chains, cassettes...) with distance tracking.
 // ============================================================================
 
 /// Equipment item.
-/// Represents a piece of equipment (shoe, bike, chain, cassette...) used by an athlete.
+/// Represents a piece of equipment (shoe, bike, etc.) used by an athlete.
 /// Tracks total distance used and can be associated with activities.
 model Equipment {
   // primary key
@@ -15,22 +13,22 @@ model Equipment {
 
   // fields
   /// Equipment name (e.g., "Nike Pegasus 40", "Road Bike", "Shimano 12-speed chain")
-  name          String
+  name           String
   /// Equipment type: SHOE, BIKE, CHAIN or CASSETTE
-  type          EquipmentType
+  type           EquipmentType
   /// Total distance used in meters
-  totalDistance Float         @default(0) @map("total_distance")
+  totalDistance  Float         @default(0) @map("total_distance")
   /// Whether this is the default equipment for its type
-  isDefault     Boolean       @default(false) @map("is_default")
+  isDefault      Boolean       @default(false) @map("is_default")
   /// Baseline distance in meters added to the activity-computed total.
   /// Lets the athlete seed career distance ridden before OA tracking
   /// (e.g. a bike already at 15 000 km). Never overwritten by imports.
-  distanceOffset Float        @default(0) @map("distance_offset")
+  distanceOffset Float         @default(0) @map("distance_offset")
   /// Sports this equipment is used for
-  sports        SportType[]
+  sports         SportType[]
   /// When the athlete stopped using it: it keeps its activities but is never
   /// attached to new ones. Null while in use.
-  retiredAt     DateTime?     @map("retired_at")
+  retiredAt      DateTime?     @map("retired_at")
 
   // relationships
   athlete    Athlete         @relation(fields: [athleteId], references: [athleteId])

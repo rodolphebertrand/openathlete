@@ -199,7 +199,7 @@ export function ActivityStatistics({ event, stream }: P) {
       case 'equipment':
         return (
           <EquipmentStat
-            equipmentId={event.equipmentId!}
+            equipmentId={event.equipmentId}
             equipmentIds={event.equipmentAssignments?.map((a) => a.equipmentId)}
           />
         );

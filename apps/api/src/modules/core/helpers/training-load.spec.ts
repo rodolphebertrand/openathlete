@@ -17,7 +17,6 @@ import {
   calculateTrimpFromAverage,
   calculateTrimpFromStream,
   calculateTss,
-  calculateTssFromAverage,
   calculateTssFromStream,
   estimatePlannedSessionTrimp,
   estimatePlannedTrimp,
@@ -138,6 +137,20 @@ describe('calculateNormalizedPower', () => {
     expect(calculateNormalizedPower(watts, time)).toBeCloseTo(200, 5);
   });
 
+  it('keeps the sample exactly 30 s old in the window (closed span)', () => {
+    // Boundary pin (review leftover): the time-based window is the CLOSED
+    // interval [t - 30 s, t] — a sample exactly 30 s old is still in it — so
+    // a 1 Hz stream holds 31 samples across the 30 s span. With the 400 W
+    // spike at t = 30 s the last window averages (30 × 100 + 400) / 31, not
+    // the 30 samples the sample-count fallback would keep.
+    const time = Array.from({ length: 31 }, (_, i) => i);
+    const watts = time.map(() => 100);
+    watts[30] = 400;
+    const lastWindowMean = (30 * 100 + 400) / 31;
+    const expected = ((30 * 100 ** 4 + lastWindowMean ** 4) / 31) ** 0.25;
+    expect(calculateNormalizedPower(watts, time)).toBeCloseTo(expected, 6);
+  });
+
   it('returns 0 for an empty stream', () => {
     expect(calculateNormalizedPower([])).toBe(0);
   });
@@ -175,6 +188,16 @@ describe('calculateTssFromStream', () => {
     });
   });
 
+  it('leaves a stop out of the duration', () => {
+    // An hour at the café between 30 s and 3630 s
+    const time = [0, 10, 20, 30, 3630, 3640, 3650];
+    const watts = time.map(() => 200);
+    const result = calculateTssFromStream({ watts, time }, 200);
+    // The sample before the stop still stands for 15 s, as in the records
+    expect(result.duration).toBe(65);
+    expect(result.method).toBe('STREAM');
+  });
+
   it('throws without power or time data', () => {
     expect(() => calculateTssFromStream({ time: [0, 1] }, 240)).toThrow(
       'Power or time data not available',
@@ -182,24 +205,6 @@ describe('calculateTssFromStream', () => {
     expect(() => calculateTssFromStream({ watts: [], time: [] }, 240)).toThrow(
       'Power or time data not available',
     );
-  });
-});
-
-describe('calculateTssFromAverage', () => {
-  it('scores a recorded weighted average and keeps its method', () => {
-    const result = calculateTssFromAverage(200, 3600, 250, 'WEIGHTED_AVERAGE');
-    expect(result.value).toBeCloseTo(64, 5);
-    expect(result).toMatchObject({
-      normalizedPower: 200,
-      ftp: 250,
-      intensityFactor: 0.8,
-      duration: 3600,
-      method: 'WEIGHTED_AVERAGE',
-    });
-  });
-
-  it('defaults to the AVERAGE method', () => {
-    expect(calculateTssFromAverage(200, 3600, 250).method).toBe('AVERAGE');
   });
 });
 

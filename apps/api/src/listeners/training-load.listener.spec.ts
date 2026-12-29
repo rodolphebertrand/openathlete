@@ -2,106 +2,85 @@ import { ActivityImportedEvent } from 'src/events';
 
 import { TrainingLoadListener } from './training-load.listener';
 
-function setup(activity: Record<string, unknown> | null) {
+const ATHLETE_ID = 9;
+const EVENT_ID = 50;
+// 2026-12-22T23:30Z is 2026-12-23 08:30 in Asia/Tokyo: a morning ride whose
+// local day (Dec 23) is ahead of the UTC instant's day (Dec 22). Scoring it
+// needs the FTP lookup window to open on the LOCAL day, not the raw UTC
+// instant, or an FTP dated that same local day is silently missed.
+const START_DATE = new Date('2026-12-22T23:30:00Z');
+const TOKYO_DAY_START = new Date('2026-12-23T00:00:00.000Z');
+
+function setup(stream: unknown = { watts: [200, 210], time: [0, 1] }) {
   const prisma = {
-    eventActivity: { findUnique: jest.fn().mockResolvedValue(activity) },
-    athlete: {
+    eventActivity: {
       findUnique: jest.fn().mockResolvedValue({
-        athleteId: 9,
-        user: { userId: 7, email: 'a@b.c', firstName: 'A', lastName: 'B' },
+        eventActivityId: 5,
+        eventId: EVENT_ID,
+        sport: 'CYCLING',
+        stream,
+        event: { athleteId: ATHLETE_ID, startDate: START_DATE },
       }),
     },
-    athleteMetric: {
-      findFirst: jest.fn().mockResolvedValue({ athleteId: 9, value: 190 }),
+    athleteMetric: { findFirst: jest.fn().mockResolvedValue(null) },
+    athlete: {
+      findUnique: jest.fn().mockResolvedValue({
+        userId: 42,
+        user: { timeZone: 'Asia/Tokyo', email: 'tokyo@example.com' },
+      }),
     },
   };
-  return { prisma };
-}
-
-function build(listenerDeps: {
-  prisma: unknown;
-  loads?: { calculateActivityLoad?: jest.Mock };
-  queue?: { addTrainingLoadRecalcJob?: jest.Mock };
-}) {
-  const loads = {
-    calculateActivityLoad: jest.fn().mockResolvedValue({}),
-    ...listenerDeps.loads,
-  };
-  const queue = {
-    addTrainingLoadRecalcJob: jest.fn().mockResolvedValue(undefined),
-    ...listenerDeps.queue,
+  const trainingLoadService = {
+    getFtp: jest.fn().mockResolvedValue(250),
+    calculateActivityLoad: jest.fn().mockResolvedValue(undefined),
   };
   const listener = new TrainingLoadListener(
-    loads as never,
-    listenerDeps.prisma as never,
-    queue as never,
+    trainingLoadService as never,
+    prisma as never,
   );
-  return { listener, loads, queue };
+  return { listener, trainingLoadService };
 }
 
-const emit = (eventActivityId: number, eventId: number) =>
-  new ActivityImportedEvent({ eventActivityId, eventId });
-
-const event = (athleteId: number) => ({ event: { athleteId } });
+const imported = () =>
+  new ActivityImportedEvent({
+    eventActivityId: 5,
+    eventId: EVENT_ID,
+    bulkImport: false,
+  });
 
 describe('TrainingLoadListener', () => {
-  it('computes TRIMP when heart rate and the HR metrics are available', async () => {
-    const { prisma } = setup({
-      rpe: 0.6,
-      averageHeartrate: 150,
-      ...event(9),
-    });
-    const { listener, loads, queue } = build({ prisma });
+  it('looks the FTP up on the activity local day, not the raw UTC instant', async () => {
+    const { listener, trainingLoadService } = setup();
 
-    await listener.handleActivityImport(emit(5, 50));
+    await listener.handleActivityImport(imported());
 
-    expect(loads.calculateActivityLoad).toHaveBeenCalledWith(
-      expect.objectContaining({ athlete: { athleteId: 9 } }),
-      50,
-      'FOSTER_RPE',
+    expect(trainingLoadService.getFtp).toHaveBeenCalledWith(
+      ATHLETE_ID,
+      'CYCLING',
+      TOKYO_DAY_START,
     );
-    expect(loads.calculateActivityLoad).toHaveBeenCalledWith(
-      expect.objectContaining({ athlete: { athleteId: 9 } }),
-      50,
-      'TRIMP',
-    );
-    expect(queue.addTrainingLoadRecalcJob).not.toHaveBeenCalled();
+    // Regression guard: the raw UTC instant (Dec 22) must not be passed.
+    expect(trainingLoadService.getFtp.mock.calls[0][2]).not.toEqual(START_DATE);
   });
 
-  it('queues the athlete-wide recalculation when the HR metrics are missing', async () => {
-    const { prisma } = setup({
-      rpe: 0.6,
-      averageHeartrate: 150,
-      ...event(9),
-    });
-    const { listener, loads, queue } = build({ prisma });
-    // HR_REST not imported yet
-    (prisma.athleteMetric.findFirst as jest.Mock).mockImplementation(() =>
-      Promise.resolve(null),
-    );
+  it('scores POWER_TSS once an FTP exists for that local day', async () => {
+    const { listener, trainingLoadService } = setup();
 
-    await listener.handleActivityImport(emit(5, 50));
+    await listener.handleActivityImport(imported());
 
-    expect(loads.calculateActivityLoad).toHaveBeenCalledTimes(1);
-    expect(loads.calculateActivityLoad).toHaveBeenCalledWith(
-      expect.anything(),
-      50,
-      'FOSTER_RPE',
+    expect(trainingLoadService.calculateActivityLoad).toHaveBeenCalledWith(
+      expect.objectContaining({ athlete: { athleteId: ATHLETE_ID } }),
+      EVENT_ID,
+      'POWER_TSS',
     );
-    expect(queue.addTrainingLoadRecalcJob).toHaveBeenCalledWith(9);
   });
 
-  it('queues nothing for an activity without heart rate', async () => {
-    const { prisma } = setup({ rpe: 0.6, averageHeartrate: null, ...event(9) });
-    const { listener, loads, queue } = build({ prisma });
+  it('does not score POWER_TSS without a device watts stream', async () => {
+    const { listener, trainingLoadService } = setup({ time: [0, 1] });
 
-    await listener.handleActivityImport(emit(5, 50));
+    await listener.handleActivityImport(imported());
 
-    expect(loads.calculateActivityLoad).toHaveBeenCalledWith(
-      expect.anything(),
-      50,
-      'FOSTER_RPE',
-    );
-    expect(queue.addTrainingLoadRecalcJob).not.toHaveBeenCalled();
+    expect(trainingLoadService.getFtp).not.toHaveBeenCalled();
+    expect(trainingLoadService.calculateActivityLoad).not.toHaveBeenCalled();
   });
 });

@@ -42,6 +42,9 @@ const deleteActivityOutput = z.object({
     .optional(),
 });
 
+const failures = () =>
+  z.array(z.object({ eventId: z.number(), reason: z.string() }));
+
 const updateActivityOutput = z.object({
   activity: z.object({
     eventId: z.number(),
@@ -52,6 +55,15 @@ const updateActivityOutput = z.object({
     equipmentId: z.number().nullable(),
   }),
 });
+
+const setEquipmentOutput = z.object({
+  equipmentId: z.number().nullable(),
+  updated: z.array(z.number()),
+  failed: failures(),
+});
+
+const errorMessage = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 /**
  * Recorded activities are the athlete's history: CASL lets a coach manage an
@@ -275,6 +287,85 @@ export const registerActivityWriteTools: ToolRegistrar = (
             equipmentId: updated.equipmentId ?? null,
           },
         };
+      }),
+  );
+
+  registerTool(
+    server,
+    'set_activity_equipment',
+    {
+      title: 'Set the gear of activities',
+      description:
+        'Assigns your shoes or bike from list_equipment to your own recorded activities, replacing the primary gear it carried while any other attached pieces stay in place; a coach cannot change the gear of an athlete. Pass equipmentId null to detach the primary gear. Distances and totals follow the reassigned activities. Retry only the failed ids.',
+      inputSchema: {
+        equipmentId: z
+          .number()
+          .int()
+          .positive()
+          .nullable()
+          .describe('Id from list_equipment, or null to detach the gear'),
+        eventIds: z
+          .array(z.number().int().positive())
+          .min(1)
+          .max(50)
+          .describe('Ids of recorded activities (get_activities), at most 50'),
+      },
+      outputSchema: setEquipmentOutput,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    ({ equipmentId, eventIds }) =>
+      run(setEquipmentOutput, async () => {
+        const ownId = ownAthleteId(ctx, 'set_activity_equipment');
+        if (equipmentId !== null) {
+          const equipment = await deps.prisma.equipment.findFirst({
+            where: { equipmentId, athleteId: ownId },
+            select: { equipmentId: true },
+          });
+          if (!equipment) {
+            throw new ToolError(
+              `Equipment ${equipmentId} not found among your gear: list_equipment lists it and its ids.`,
+            );
+          }
+        }
+        const ids = [...new Set(eventIds)];
+        const own = new Set(
+          (
+            await deps.prisma.event.findMany({
+              where: {
+                eventId: { in: ids },
+                type: 'ACTIVITY',
+                athleteId: ownId,
+              },
+              select: { eventId: true },
+            })
+          ).map((event) => event.eventId),
+        );
+        const updated: number[] = [];
+        const failed: { eventId: number; reason: string }[] = [];
+        for (const eventId of ids) {
+          if (!own.has(eventId)) {
+            failed.push({
+              eventId,
+              reason: 'Not found, or not one of your own recorded activities',
+            });
+            continue;
+          }
+          try {
+            await deps.events.updateEvent(ctx.user, eventId, {
+              type: EVENT_TYPE.ACTIVITY,
+              equipmentId,
+            });
+            updated.push(eventId);
+          } catch (error) {
+            failed.push({ eventId, reason: errorMessage(error) });
+          }
+        }
+        return { equipmentId, updated, failed };
       }),
   );
 };

@@ -10,6 +10,13 @@ import { CreateEquipmentDto, UpdateEquipmentDto } from '@openathlete/shared';
 import { AuthUser } from 'src/modules/auth/decorators/user.decorator';
 import { PrismaService } from 'src/modules/prisma/services/prisma.service';
 
+/** Distance and activity count of one piece of equipment over a period */
+export type EquipmentUsage = {
+  equipmentId: number;
+  distance: number;
+  activities: number;
+};
+
 function retiredAtAfter(
   equipment: Equipment,
   dto: UpdateEquipmentDto,
@@ -20,6 +27,10 @@ function retiredAtAfter(
   return equipment.retiredAt;
 }
 
+/**
+ * The user's own equipment. Every method acts on the user's athlete, never
+ * on a coached athlete's: gear stays the athlete's to manage.
+ */
 @Injectable()
 export class EquipmentService {
   constructor(private readonly prisma: PrismaService) {}
@@ -28,25 +39,12 @@ export class EquipmentService {
     user: AuthUser,
     dto: CreateEquipmentDto,
   ): Promise<Equipment> {
-    const athlete = await this.prisma.athlete.findFirst({
-      where: {
-        user: {
-          userId: user.userId,
-        },
-      },
-      select: {
-        athleteId: true,
-      },
-    });
-
-    if (!athlete) {
-      throw new NotFoundException('Athlete not found');
-    }
+    const ownerId = await this.ownAthleteId(user);
 
     if (dto.isDefault) {
       await this.prisma.equipment.updateMany({
         where: {
-          athleteId: athlete.athleteId,
+          athleteId: ownerId,
           sports: {
             hasSome: dto.sports,
           },
@@ -70,7 +68,7 @@ export class EquipmentService {
         distanceOffset: dto.distanceOffset,
         athlete: {
           connect: {
-            athleteId: athlete.athleteId,
+            athleteId: ownerId,
           },
         },
       },
@@ -82,25 +80,12 @@ export class EquipmentService {
     equipmentId: number,
     dto: UpdateEquipmentDto,
   ): Promise<Equipment> {
-    const athlete = await this.prisma.athlete.findFirst({
-      where: {
-        user: {
-          userId: user.userId,
-        },
-      },
-      select: {
-        athleteId: true,
-      },
-    });
-
-    if (!athlete) {
-      throw new NotFoundException('Athlete not found');
-    }
+    const ownerId = await this.ownAthleteId(user);
 
     const equipment = await this.prisma.equipment.findFirst({
       where: {
         equipmentId: equipmentId,
-        athleteId: athlete.athleteId,
+        athleteId: ownerId,
       },
     });
 
@@ -115,10 +100,14 @@ export class EquipmentService {
     }
     const retiredAt = retiredAtAfter(equipment, dto);
 
-    if (dto.isDefault) {
+    if (
+      !retiredAt &&
+      (dto.isDefault ?? equipment.isDefault) &&
+      (dto.isDefault || dto.sports)
+    ) {
       await this.prisma.equipment.updateMany({
         where: {
-          athleteId: athlete.athleteId,
+          athleteId: ownerId,
           equipmentId: {
             not: equipmentId,
           },
@@ -152,25 +141,12 @@ export class EquipmentService {
   }
 
   async deleteEquipment(user: AuthUser, equipmentId: number): Promise<void> {
-    const athlete = await this.prisma.athlete.findFirst({
-      where: {
-        user: {
-          userId: user.userId,
-        },
-      },
-      select: {
-        athleteId: true,
-      },
-    });
-
-    if (!athlete) {
-      throw new NotFoundException('Athlete not found');
-    }
+    const ownerId = await this.ownAthleteId(user);
 
     const equipment = await this.prisma.equipment.findFirst({
       where: {
         equipmentId: equipmentId,
-        athleteId: athlete.athleteId,
+        athleteId: ownerId,
       },
     });
 
@@ -186,32 +162,20 @@ export class EquipmentService {
   }
 
   async getMyEquipment(user: AuthUser): Promise<Equipment[]> {
-    const athlete = await this.prisma.athlete.findFirst({
-      where: {
-        user: {
-          userId: user.userId,
-        },
-      },
-      select: {
-        athleteId: true,
-      },
-    });
-
-    if (!athlete) {
-      throw new NotFoundException('Athlete not found');
-    }
+    const ownerId = await this.ownAthleteId(user);
 
     const equipment = await this.prisma.equipment.findMany({
       where: {
-        athleteId: athlete.athleteId,
+        athleteId: ownerId,
       },
       orderBy: {
         createdAt: 'desc',
       },
     });
-    // The distance comes from the activities it is attached to: moving it
-    // to another activity, or deleting one, keeps the total right. Every
-    // equipment carried by an activity counts (bike, chain, cassette...).
+    // Career distance is read from the pivot (event_activity_equipment), so a
+    // piece carried as a secondary (chain, cassette...) accrues its rides'
+    // distance too — not just the legacy equipmentId column (#336 blocker 1).
+    // Moving an activity, or deleting one, keeps the total right.
     const assignments = await this.prisma.eventActivityEquipment.findMany({
       where: { equipmentId: { in: equipment.map((e) => e.equipmentId) } },
       select: {
@@ -219,19 +183,63 @@ export class EquipmentService {
         eventActivity: { select: { distance: true } },
       },
     });
-    const totals = new Map<number, number>();
-    for (const assignment of assignments) {
-      totals.set(
-        assignment.equipmentId,
-        (totals.get(assignment.equipmentId) ?? 0) +
-          assignment.eventActivity.distance,
+    const carriedDistance = new Map<number, number>();
+    for (const row of assignments) {
+      carriedDistance.set(
+        row.equipmentId,
+        (carriedDistance.get(row.equipmentId) ?? 0) +
+          row.eventActivity.distance,
       );
     }
     return equipment.map((item) => ({
       ...item,
       // Career baseline (manual offset) + distance from attached activities
       totalDistance:
-        (totals.get(item.equipmentId) ?? 0) + (item.distanceOffset ?? 0),
+        (carriedDistance.get(item.equipmentId) ?? 0) +
+        (item.distanceOffset ?? 0),
+    }));
+  }
+
+  /**
+   * Distance (meters) and activity count of each piece of the user's
+   * equipment over activities started between `start` and `end`, both included
+   */
+  async usageBetween(
+    user: AuthUser,
+    start: Date,
+    end: Date,
+  ): Promise<EquipmentUsage[]> {
+    const ownerId = await this.ownAthleteId(user);
+    // Usage is read from the pivot (event_activity_equipment) so secondary
+    // equipment (chain, cassette...) counts too, not just the legacy slot
+    // (#336 blocker 1).
+    const assignments = await this.prisma.eventActivityEquipment.findMany({
+      where: {
+        equipment: { athleteId: ownerId },
+        eventActivity: { event: { startDate: { gte: start, lte: end } } },
+      },
+      select: {
+        equipmentId: true,
+        eventActivity: { select: { distance: true } },
+      },
+    });
+    const byEquipment = new Map<
+      number,
+      { distance: number; activities: number }
+    >();
+    for (const row of assignments) {
+      const entry = byEquipment.get(row.equipmentId) ?? {
+        distance: 0,
+        activities: 0,
+      };
+      entry.distance += row.eventActivity.distance;
+      entry.activities += 1;
+      byEquipment.set(row.equipmentId, entry);
+    }
+    return Array.from(byEquipment, ([equipmentId, v]) => ({
+      equipmentId,
+      distance: v.distance,
+      activities: v.activities,
     }));
   }
 
@@ -239,6 +247,23 @@ export class EquipmentService {
     user: AuthUser,
     sport: SportType,
   ): Promise<Equipment | null> {
+    const ownerId = await this.ownAthleteId(user);
+
+    return await this.prisma.equipment.findFirst({
+      where: {
+        athleteId: ownerId,
+        // Distance-tracking gear only (SHOE/BIKE); never a CHAIN/CASSETTE.
+        type: { in: [EquipmentType.SHOE, EquipmentType.BIKE] },
+        sports: {
+          has: sport,
+        },
+        isDefault: true,
+        retiredAt: null,
+      },
+    });
+  }
+
+  private async ownAthleteId(user: AuthUser): Promise<number> {
     const athlete = await this.prisma.athlete.findFirst({
       where: {
         user: {
@@ -253,15 +278,6 @@ export class EquipmentService {
     if (!athlete) {
       throw new NotFoundException('Athlete not found');
     }
-
-    return await this.prisma.equipment.findFirst({
-      where: {
-        athleteId: athlete.athleteId,
-        sports: {
-          has: sport,
-        },
-        isDefault: true,
-      },
-    });
+    return athlete.athleteId;
   }
 }

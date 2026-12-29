@@ -41,6 +41,7 @@ export type ActivityStatsInput = Pick<
   | 'sweatLostMl'
   | 'fluidsIngestedMl'
   | 'equipmentId'
+  | 'equipmentAssignments'
 >;
 
 // Below this, the gap between elapsed and moving time is rounding noise
@@ -92,7 +93,9 @@ export function getActivityStatKeys(
   if (isPositive(activity.caloriesConsumed)) keys.push('caloriesConsumed');
   if (isPositive(activity.sweatLostMl)) keys.push('sweatLost');
   if (isPositive(activity.fluidsIngestedMl)) keys.push('fluidsIngested');
-  if (activity.equipmentId) keys.push('equipment');
+  // Parts can be carried without a bike
+  if (activity.equipmentId || activity.equipmentAssignments?.length)
+    keys.push('equipment');
 
   return keys;
 }

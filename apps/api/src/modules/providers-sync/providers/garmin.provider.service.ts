@@ -1,6 +1,6 @@
 import axios, { isAxiosError } from 'axios';
 import Redis from 'ioredis';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import {
   BadRequestException,
@@ -84,6 +84,7 @@ import {
   ProviderImportCapability,
 } from '../base';
 import { providerRedirectUri } from '../base/provider-urls';
+import { matchesWebhookSecret } from '../base/webhook-secret';
 import { GarminActivityNotSavedError } from '../errors/garmin-activity-not-saved.error';
 import { InvalidRefreshTokenError } from '../errors/invalid-refresh-token.error';
 import { ProviderRateLimitError } from '../errors/provider-rate-limit.error';
@@ -949,11 +950,7 @@ export class GarminProviderService
       );
       return false;
     }
-    if (!received) return false;
-    // Hashed first so the comparison takes the same time whatever the length
-    const digest = (value: string) =>
-      createHash('sha256').update(value).digest();
-    return timingSafeEqual(digest(received), digest(secret));
+    return matchesWebhookSecret(received, secret);
   }
 
   /**

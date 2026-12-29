@@ -55,8 +55,9 @@ const activityEventUpdateSchema = baseEventUpdateSchema.extend({
   /** One of the athlete's equipment, null to detach it (legacy slot) */
   equipmentId: z.number().int().positive().optional().nullable(),
   /** Every equipment carried by the activity (bike, chain, cassette...);
-   *  replaces the whole assignment and wins over equipmentId when present */
-  equipmentIds: z.array(z.number().int().positive()).optional(),
+   *  replaces the whole assignment and wins over equipmentId when present —
+   *  at most 20 pieces */
+  equipmentIds: z.array(z.number().int().positive()).max(20).optional(),
   isRace: z.boolean().optional(),
 });
 
