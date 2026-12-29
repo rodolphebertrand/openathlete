@@ -194,12 +194,11 @@ export class EquipmentController {
             'Updated default flag. If true, other default equipment for these sports will be unset.',
           example: false,
         },
-        distanceOffset: {
-          type: 'number',
+        retired: {
+          type: 'boolean',
           description:
-            'Baseline distance in meters added to the activity-computed total (career distance ridden before OA tracking). Optional.',
-          example: 15000000,
-          minimum: 0,
+            'True retires the equipment: it keeps its history, loses its default flag and is never attached to new activities automatically. False puts it back in use. Cannot be true together with isDefault.',
+          example: true,
         },
         distanceOffset: {
           type: 'number',

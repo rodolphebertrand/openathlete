@@ -139,16 +139,6 @@ const maxmet = z.array(
       .optional(),
   }),
 );
-// The fitnessage endpoint returns the fitness age for a single calendar day
-// (the date is in the path). Only fitnessAge is mapped: chronologicalAge is a
-// static demographic attribute, previousFitnessAge is the prior value, and the
-// components are Garmin's internal inputs (rhr/bmi already come from the
-// heartRate and weight datasets). Garmin reports years as a float; one decimal
-// matches its display and drops the float noise.
-const fitnessage = z.object({
-  fitnessAge: number,
-  lastUpdated: z.string().nullable().optional(),
-});
 
 // Garmin's weight service returns a flat array of weigh-in entries, newest
 // first, each stamped with an epoch-millisecond timestamp (`timestampGMT`, with
@@ -387,19 +377,9 @@ export function mapPersonalHealth(
     if (latest) {
       if (latest.weight != null && latest.weight > 0)
         push(MetricType.WEIGHT, Math.round((latest.weight / 1000) * 100) / 100);
-      if (latest.bmi != null && latest.bmi > 0) push(MetricType.BMI, latest.bmi);
+      if (latest.bmi != null && latest.bmi > 0)
+        push(MetricType.BMI, latest.bmi);
     }
-  } else if (dataset === 'fitnessAge') {
-    const parsed = fitnessage.safeParse(payload);
-    if (!parsed.success) return invalid();
-    const dto = parsed.data;
-    // The endpoint is date-specific; lastUpdated carries that day. Lenient
-    // guard: if it is stamped on another day (timezone/boundary artifact) treat
-    // it as no data for the requested day rather than a hard failure.
-    const updatedDay = dto.lastUpdated ? dto.lastUpdated.slice(0, 10) : null;
-    if (!sameDay(updatedDay)) return { metrics, invalid: false };
-    if (dto.fitnessAge != null && dto.fitnessAge > 0)
-      push(MetricType.FITNESS_AGE, Math.round(dto.fitnessAge * 10) / 10);
   }
   if (dataset === 'fitnessAge') {
     const parsed = fitnessage.safeParse(payload);
