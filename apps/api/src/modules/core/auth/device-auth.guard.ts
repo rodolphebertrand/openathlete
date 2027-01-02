@@ -12,13 +12,15 @@ import { TOKEN_PREFIX } from '../../mcp/auth/tokens';
 
 /**
  * Protects the device API (Edge apps such as AdaptiveRide / Intervals Workout)
- * with either credential OA issues for the MCP resource, both carrying the
- * `read` scope: a personal access token (`Bearer oa_pat_…`, long-lived,
- * user-created) or an OAuth access token (`Bearer oa_at_…`, issued by the OAuth
- * authorization flow — e.g. a Garmin Edge app via makeOAuthRequest — short-lived,
- * refreshed by the app). McpAuthService.authenticate routes each prefix. There
- * is no web session here, so any other credential is refused (unlike the
- * activity-import API, which also accepts a session).
+ * with an OAuth access token (`Bearer oa_at_…`) carrying the `read` scope,
+ * issued to the device through the OAuth `DEVICE` grant (#342 / PR #456).
+ *
+ * Personal access tokens are deliberately NOT accepted (Direction A, #403):
+ * device tokens are revocable, so removing a device in settings truly cuts its
+ * access. There is no web session here.
+ *
+ * TODO(#456): once the DEVICE grant lands, confirm device tokens carry the
+ * expected grant marker/scope and tighten the check if needed.
  */
 @Injectable()
 export class DeviceAuthGuard implements CanActivate {
@@ -30,14 +32,9 @@ export class DeviceAuthGuard implements CanActivate {
     const response = http.getResponse<Response>();
     const header = request.headers.authorization;
 
-    if (
-      !header?.startsWith(`Bearer ${TOKEN_PREFIX.personal}`) &&
-      !header?.startsWith(`Bearer ${TOKEN_PREFIX.access}`)
-    ) {
+    if (!header?.startsWith(`Bearer ${TOKEN_PREFIX.access}`)) {
       response.setHeader('WWW-Authenticate', 'Bearer scope="read"');
-      throw new UnauthorizedException(
-        'A personal access token (Bearer oa_pat_…) or an OAuth access token (Bearer oa_at_…) with the read scope is required',
-      );
+      throw new UnauthorizedException('Sign in required');
     }
 
     const principal = await this.tokens.authenticate(
@@ -49,9 +46,7 @@ export class DeviceAuthGuard implements CanActivate {
         'WWW-Authenticate',
         'Bearer scope="read", error="invalid_token"',
       );
-      throw new UnauthorizedException(
-        'The access token is invalid, expired, revoked, or lacks the read scope',
-      );
+      throw new UnauthorizedException('Access expired: reconnect');
     }
 
     request.user = principal.user;

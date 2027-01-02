@@ -1,10 +1,6 @@
 import request from 'supertest';
 
-import {
-  ForbiddenException,
-  INestApplication,
-  NotFoundException,
-} from '@nestjs/common';
+import { INestApplication, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
 import { McpAuthService } from '../../mcp/auth/mcp-auth.service';
@@ -14,10 +10,10 @@ import { WbalService } from '../services/wbal.service';
 import { DeviceController } from './device.controller';
 
 // Lightweight HTTP test of the device endpoint: boots a minimal Nest app
-// (controller + PAT guard) with WbalService and McpAuthService mocked — no
+// (controller + OAuth guard) with WbalService and McpAuthService mocked — no
 // database, no full CoreModule. Validates the real flow: route → guard →
-// controller → JSON response.
-describe('DeviceController (device API PAT)', () => {
+// controller → JSON response. OAuth only (Direction A, #403): PATs are refused.
+describe('DeviceController (device API OAuth)', () => {
   let app: INestApplication;
   const wbal = { getDeviceParameters: jest.fn() };
   const sessions = {
@@ -25,7 +21,7 @@ describe('DeviceController (device API PAT)', () => {
     getSession: jest.fn(),
   };
   const auth = { authenticate: jest.fn() };
-  const PAT = 'Bearer oa_pat_test123';
+  const OAUTH = 'Bearer oa_at_test123';
 
   beforeAll(async () => {
     const ref = await Test.createTestingModule({
@@ -49,7 +45,7 @@ describe('DeviceController (device API PAT)', () => {
     jest.resetAllMocks();
   });
 
-  it('renvoie les paramètres avec un PAT read valide', async () => {
+  it('renvoie les paramètres avec un token OAuth read valide', async () => {
     auth.authenticate.mockResolvedValue({
       user: { userId: 1, athlete: { athleteId: 12 } },
       scopes: ['read'],
@@ -63,7 +59,7 @@ describe('DeviceController (device API PAT)', () => {
     });
     const res = await request(app.getHttpServer())
       .get('/device/parameters')
-      .set('Authorization', PAT)
+      .set('Authorization', OAUTH)
       .expect(200);
     expect(res.body).toEqual({
       ftp: 252,
@@ -78,22 +74,29 @@ describe('DeviceController (device API PAT)', () => {
     );
   });
 
-  it('répond 401 sans PAT', async () => {
+  it('répond 401 sans token', async () => {
     await request(app.getHttpServer()).get('/device/parameters').expect(401);
   });
 
-  it('répond 401 avec un PAT sans le scope read', async () => {
+  it('répond 401 avec un PAT (plus de repli, Direction A)', async () => {
+    await request(app.getHttpServer())
+      .get('/device/parameters')
+      .set('Authorization', 'Bearer oa_pat_test123')
+      .expect(401);
+  });
+
+  it('répond 401 avec un token OAuth sans le scope read', async () => {
     auth.authenticate.mockResolvedValue({
       user: { userId: 1 },
       scopes: ['write'],
     });
     await request(app.getHttpServer())
       .get('/device/parameters')
-      .set('Authorization', PAT)
+      .set('Authorization', OAUTH)
       .expect(401);
   });
 
-  it('renvoie les séances du jour avec un PAT read valide', async () => {
+  it('renvoie les séances du jour avec un token OAuth read valide', async () => {
     auth.authenticate.mockResolvedValue({
       user: { userId: 1, athlete: { athleteId: 12 } },
       scopes: ['read'],
@@ -111,7 +114,7 @@ describe('DeviceController (device API PAT)', () => {
     sessions.getTodaySessions.mockResolvedValue(day);
     const res = await request(app.getHttpServer())
       .get('/device/today-session')
-      .set('Authorization', PAT)
+      .set('Authorization', OAUTH)
       .expect(200);
     expect(res.body).toEqual(day);
     expect(sessions.getTodaySessions).toHaveBeenCalledWith(
@@ -136,7 +139,7 @@ describe('DeviceController (device API PAT)', () => {
     sessions.getSession.mockResolvedValue(session);
     const res = await request(app.getHttpServer())
       .get('/device/session/7')
-      .set('Authorization', PAT)
+      .set('Authorization', OAUTH)
       .expect(200);
     expect(res.body).toEqual(session);
     expect(sessions.getSession).toHaveBeenCalledWith(
@@ -156,21 +159,23 @@ describe('DeviceController (device API PAT)', () => {
     );
     await request(app.getHttpServer())
       .get('/device/session/999')
-      .set('Authorization', PAT)
+      .set('Authorization', OAUTH)
       .expect(404);
   });
 
-  it('répond 403 pour un athleteId tiers non autorisé', async () => {
+  it('ignore tout athleteId et scope à l’athlète du token (pas d’override)', async () => {
     auth.authenticate.mockResolvedValue({
       user: { userId: 1, athlete: { athleteId: 12 } },
       scopes: ['read'],
     });
-    sessions.getTodaySessions.mockRejectedValue(
-      new ForbiddenException('Not allowed to access this athlete'),
-    );
+    sessions.getTodaySessions.mockResolvedValue([]);
     await request(app.getHttpServer())
       .get('/device/today-session?athleteId=999')
-      .set('Authorization', PAT)
-      .expect(403);
+      .set('Authorization', OAUTH)
+      .expect(200);
+    expect(sessions.getTodaySessions).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 1 }),
+      12,
+    );
   });
 });
