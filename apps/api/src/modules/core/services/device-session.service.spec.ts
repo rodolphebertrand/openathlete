@@ -135,9 +135,21 @@ describe('DeviceSessionService — athlete scoping (CASL)', () => {
 describe('DeviceSessionService — ZONE target resolution (Edge apps)', () => {
   // Rodolphe's power zones @ FTP 252: Z1 0-140, Z4 229-266 (Seuil), Z5 267-304 (VO2max).
   const powerZones = [
-    { trainingZoneId: 6, type: 'POWER', values: [{ min: 0, max: 140, sports: [] }] },
-    { trainingZoneId: 9, type: 'POWER', values: [{ min: 229, max: 266, sports: [] }] },
-    { trainingZoneId: 10, type: 'POWER', values: [{ min: 267, max: 304, sports: [] }] },
+    {
+      trainingZoneId: 6,
+      type: 'POWER',
+      values: [{ min: 0, max: 140, sports: [] }],
+    },
+    {
+      trainingZoneId: 9,
+      type: 'POWER',
+      values: [{ min: 229, max: 266, sports: [] }],
+    },
+    {
+      trainingZoneId: 10,
+      type: 'POWER',
+      values: [{ min: 267, max: 304, sports: [] }],
+    },
   ];
 
   function setupSession(
@@ -154,13 +166,17 @@ describe('DeviceSessionService — ZONE target resolution (Edge apps)', () => {
     const findFirst = jest.fn(async () => event);
     const prisma = {
       athlete: {
-        findUnique: jest.fn(async () => ({ user: { timeZone: 'America/Toronto' } })),
+        findUnique: jest.fn(async () => ({
+          user: { timeZone: 'America/Toronto' },
+        })),
       },
       event: { findFirst, findMany: jest.fn(async () => []) },
       trainingZone: { findMany: jest.fn(async () => zones) },
     };
     const records = {
-      targetAthleteId: jest.fn(async (_u: AuthUser, athleteId: number) => athleteId),
+      targetAthleteId: jest.fn(
+        async (_u: AuthUser, athleteId: number) => athleteId,
+      ),
     };
     const service = new DeviceSessionService(
       prisma as unknown as PrismaService,
@@ -211,7 +227,12 @@ describe('DeviceSessionService — ZONE target resolution (Edge apps)', () => {
         durationType: 'time',
         durationValue: 30,
         targets: [
-          { targetType: 'POWER', metricType: 'FTP_CYCLING', targetMin: 1.5, targetMax: 1.5 },
+          {
+            targetType: 'POWER',
+            metricType: 'FTP_CYCLING',
+            targetMin: 1.5,
+            targetMax: 1.5,
+          },
         ],
       },
     ]);
