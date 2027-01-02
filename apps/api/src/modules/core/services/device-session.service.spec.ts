@@ -306,4 +306,43 @@ describe('DeviceSessionService — ZONE target resolution (Edge apps)', () => {
       session.workoutSteps[0].repeatBlock?.childSteps[0].targets[0],
     ).toMatchObject({ targetType: 'POWER', targetMin: 229, targetMax: 266 });
   });
+
+  it('resolves a HEARTRATE zone to a HEARTRATE target (type mapping)', async () => {
+    const hrZones = [
+      {
+        trainingZoneId: 20,
+        type: 'HEARTRATE',
+        values: [{ min: 150, max: 160, sports: [] }],
+      },
+    ];
+    const { service } = setupSession([zoneStep(0, 20)], hrZones);
+
+    const session = await service.getSession(user, 1, 2535);
+
+    expect(session.workoutSteps[0].targets[0]).toMatchObject({
+      targetType: 'HEARTRATE',
+      targetMin: 150,
+      targetMax: 160,
+    });
+  });
+
+  it('passes a PACE zone through untouched (min/km vs m/s contract unconfirmed)', async () => {
+    const paceZones = [
+      {
+        trainingZoneId: 30,
+        type: 'PACE',
+        values: [{ min: 4.5, max: 5.0, sports: [] }],
+      },
+    ];
+    const { service } = setupSession([zoneStep(0, 30)], paceZones);
+
+    const session = await service.getSession(user, 1, 2535);
+
+    // PACE bounds are min/km but concrete device PACE targets are m/s — emitting
+    // them raw would be a wrong number, so the zone is left untouched (app skips).
+    expect(session.workoutSteps[0].targets[0]).toMatchObject({
+      targetType: 'ZONE',
+      targetValue: 30,
+    });
+  });
 });

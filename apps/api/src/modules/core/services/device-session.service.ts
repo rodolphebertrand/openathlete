@@ -139,11 +139,12 @@ const SESSION_INCLUDE = {
  * /device/parameters — a PAT can only reach its own athlete's plan unless
  * the token owner may read that athlete (coach case).
  *
- * ZONE workout targets are resolved here into concrete targets (watts, bpm,
- * pace) from the athlete's own zones. The Edge apps only act on a concrete
+ * ZONE workout targets are resolved here into concrete targets (watts, bpm)
+ * from the athlete's own zones. The Edge apps only act on a concrete
  * targetType target — a bare ZONE target carries just a zone id and no bound,
  * so the app skips it, which made zone-based workouts (e.g. a 40min Z4 race
  * effort) invisible on the device even though they were stored correctly.
+ * PACE zones pass through untouched (min/km vs m/s contract unconfirmed).
  */
 @Injectable()
 export class DeviceSessionService {
@@ -275,10 +276,11 @@ export class DeviceSessionService {
   /**
    * Map one stored target to the device payload. A ZONE target carries only a
    * trainingZoneId (no bounds), which the Edge apps cannot act on; resolve it
-   * against the athlete's zones into a concrete POWER/HEARTRATE/PACE target
-   * with min/max. When the zone cannot be resolved (unknown id, no value for
-   * the sport, or several conflicting values), the target is passed through
-   * untouched so the app simply skips it — never a wrong number.
+   * against the athlete's zones into a concrete POWER/HEARTRATE target with
+   * min/max. When the zone cannot be resolved — PACE (min/km bounds would need
+   * an m/s conversion the device contract has not confirmed), unknown id, no
+   * value for the sport, or several conflicting values — the target is passed
+   * through untouched so the app simply skips it, never a wrong number.
    */
   private static toTarget(
     t: RawWorkoutTarget,
@@ -327,6 +329,12 @@ export class DeviceSessionService {
   ): { type: string; min: number; max: number } | null {
     const zone = zones.find((z) => z.trainingZoneId === trainingZoneId);
     if (!zone) return null;
+    // PACE zones store decimal min/km bounds, but concrete PACE device targets
+    // use m/s by platform convention — and the Edge apps' PACE unit contract is
+    // not yet confirmed. Pass PACE through untouched (it stays a ZONE target the
+    // app skips) rather than emit a wrong number; revisit once the device PACE
+    // contract is pinned. POWER and HEARTRATE bounds are unambiguous.
+    if (zone.type === 'PACE') return null;
     const values = zone.values ?? [];
     const specific = values.filter(
       (v) => sport && v.sports && v.sports.includes(sport),
